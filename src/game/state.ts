@@ -3,6 +3,7 @@ import { getMode } from '../content/modes';
 import { Rng } from '../core/rng';
 import { randomAppearance } from '../render/appearance';
 import { CONFIG } from './config';
+import { createNavigationState } from './navigation';
 import type { GameState, LogEntry, Setup, Survivor } from './types';
 import { findOpenNear, generateWorld, tileCenter } from './world';
 
@@ -43,6 +44,13 @@ export function createGame(setup: Setup): GameState {
       hp: 40,
       status: 'waiting',
       job: 'forager',
+      activity: 'waiting',
+      activityTimer: 0,
+      carriedFood: 0,
+      workSite: null,
+      targetThreatId: null,
+      attackTimer: 0,
+      navigation: createNavigationState(),
     });
   }
 

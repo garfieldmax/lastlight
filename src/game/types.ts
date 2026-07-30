@@ -22,6 +22,32 @@ export type Resources = Record<ResourceId, number>;
 
 export type JobId = 'forager' | 'builder' | 'guard';
 
+export type SurvivorActivity =
+  | 'waiting'
+  | 'following'
+  | 'idle'
+  | 'to-forage'
+  | 'foraging'
+  | 'returning'
+  | 'to-build'
+  | 'building'
+  | 'to-guard'
+  | 'guarding'
+  | 'retreating';
+
+/**
+ * Derived route state. It lives with the actor so AI remains deterministic and
+ * inspectable through `window.game`; a future save loader can safely clear it
+ * and let the actor replan.
+ */
+export interface NavigationState {
+  path: number[];
+  cursor: number;
+  goalIndex: number | null;
+  repathIn: number;
+  stuckFor: number;
+}
+
 /** A doorway plus the direction that leads out of the building. */
 export interface Doorway {
   x: number;
@@ -64,6 +90,13 @@ export interface Survivor {
   /** `waiting` = still out in the world, `following` = escorted, `home` = in the base. */
   status: 'waiting' | 'following' | 'home';
   job: JobId;
+  activity: SurvivorActivity;
+  activityTimer: number;
+  carriedFood: number;
+  workSite: Vec | null;
+  targetThreatId: number | null;
+  attackTimer: number;
+  navigation: NavigationState;
 }
 
 export interface Threat {
@@ -72,8 +105,15 @@ export interface Threat {
   pos: Vec;
   hp: number;
   attackTimer: number;
+  /** True during the telegraphed portion of an attack cycle. */
+  attackPending: boolean;
+  attackTargetKind: 'wall' | 'player' | 'survivor' | null;
+  attackTargetId: number | null;
+  /** Monotonic event counter used to trigger impact/recovery visuals. */
+  attackImpactSerial: number;
   /** Rendered flash when damaged. */
   hurtTimer: number;
+  navigation: NavigationState;
 }
 
 export interface Base {

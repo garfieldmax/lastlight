@@ -9,10 +9,15 @@ import {
 } from './avatar';
 import { box as geoBox, mergeParts, type Part } from './geo';
 
+export interface ThreatAnimation extends AvatarAnimation {
+  /** 0..1 charge-up before the discrete impact event. */
+  anticipationProgress: number | null;
+}
+
 export interface ThreatModel {
   root: THREE.Group;
   strideScale: number;
-  update(animation: AvatarAnimation): void;
+  update(animation: ThreatAnimation): void;
   setHurt(hurt: boolean): void;
 }
 
@@ -62,6 +67,12 @@ function attackAmount(progress: number | null): number {
   return Math.pow(1 - t, 2);
 }
 
+function anticipationAmount(progress: number | null): number {
+  if (progress === null) return 0;
+  const t = Math.max(0, Math.min(1, progress));
+  return t * t * (3 - 2 * t);
+}
+
 function placedPart(
   geo: THREE.BufferGeometry,
   color: string,
@@ -107,10 +118,11 @@ function buildZombie(color: string): ThreatModel {
         walkPhase: animation.walkPhase * 0.7,
       });
       const bite = attackAmount(animation.attackProgress);
-      avatar.body.rotation.x += 0.14 + bite * 0.32;
-      avatar.body.position.z += bite * 0.24;
-      avatar.armL.rotation.x -= 1.2 + bite * 0.3;
-      avatar.armR.rotation.x -= 1.2 + bite * 0.3;
+      const anticipation = anticipationAmount(animation.anticipationProgress);
+      avatar.body.rotation.x += 0.14 - anticipation * 0.18 + bite * 0.32;
+      avatar.body.position.z += bite * 0.24 - anticipation * 0.08;
+      avatar.armL.rotation.x -= 1.2 - anticipation * 0.72 + bite * 0.3;
+      avatar.armR.rotation.x -= 1.2 - anticipation * 0.72 + bite * 0.3;
       avatar.armL.rotation.z = bite * 0.22;
       avatar.armR.rotation.z = -bite * 0.22;
       mouth.scale.y = 0.38 + bite * 1.15;
@@ -187,15 +199,20 @@ function buildParasite(color: string): ThreatModel {
     strideScale: 0.55,
     update(animation) {
       const spit = attackAmount(animation.attackProgress);
+      const anticipation = anticipationAmount(animation.anticipationProgress);
       const moveWeight = Math.max(0, Math.min(1, animation.moveWeight));
       spikes.rotation.y = animation.motionTime * 0.8;
       pivot.position.y =
         Math.abs(Math.sin(animation.walkPhase * 1.4)) * 0.1 * moveWeight +
         Math.sin(animation.idleTime * 2.2) * 0.025 * (1 - moveWeight) +
         spit * 0.04;
-      pivot.position.z = -animation.hurtAmount * 0.16;
+      pivot.position.z = -animation.hurtAmount * 0.16 - anticipation * 0.08;
       pivot.rotation.z = animation.hurtAmount * 0.12;
-      pivot.scale.set(1 + spit * 0.18, 1 - spit * 0.2, 1 + spit * 0.3);
+      pivot.scale.set(
+        1 + spit * 0.18 + anticipation * 0.08,
+        1 - spit * 0.2 - anticipation * 0.22,
+        1 + spit * 0.3 + anticipation * 0.16,
+      );
       goo.visible = animation.attackProgress !== null && animation.attackProgress < 0.74;
       goo.position.z = 0.24 + (animation.attackProgress ?? 0) * 0.58;
       goo.scale.setScalar(0.65 + spit * 0.7);
@@ -279,6 +296,7 @@ function buildRobot(color: string): ThreatModel {
     strideScale: 0.9,
     update(animation) {
       const discharge = attackAmount(animation.attackProgress);
+      const anticipation = anticipationAmount(animation.anticipationProgress);
       legs.children.forEach((leg, i) => {
         leg.position.y =
           0.25 + Math.sin(animation.walkPhase + i * Math.PI) * 0.05 * animation.moveWeight;
@@ -287,13 +305,18 @@ function buildRobot(color: string): ThreatModel {
       pivot.rotation.set(0, 0, animation.hurtAmount * 0.1);
       head.rotation.y = Math.sin(animation.motionTime * 0.8) * 0.22;
       arms.forEach((arm, i) => {
-        arm.rotation.x = -discharge * 1.25;
-        arm.rotation.z = (i === 0 ? -1 : 1) * discharge * 0.24;
-        arm.position.z = 0.06 + discharge * 0.12;
+        arm.rotation.x = anticipation * 0.65 - discharge * 1.25;
+        arm.rotation.z = (i === 0 ? -1 : 1) * (discharge * 0.24 + anticipation * 0.12);
+        arm.position.z = 0.06 + discharge * 0.12 - anticipation * 0.05;
       });
-      antenna.rotation.z = Math.sin(animation.motionTime * 3.5) * 0.08 + discharge * 0.2;
-      eye.scale.x = 1 + discharge * 0.75;
-      eyeMaterial.color.set(discharge > 0.15 ? '#d9fbff' : '#ff5a5a');
+      antenna.rotation.z =
+        Math.sin(animation.motionTime * 3.5) * 0.08 +
+        discharge * 0.2 +
+        anticipation * 0.16;
+      eye.scale.x = 1 + discharge * 0.75 + anticipation * 0.3;
+      eyeMaterial.color.set(
+        discharge > 0.15 ? '#d9fbff' : anticipation > 0.15 ? '#ffbf5a' : '#ff5a5a',
+      );
       zap.visible = animation.attackProgress !== null && animation.attackProgress < 0.7;
       zap.scale.set(0.65 + discharge * 0.6, 0.65 + discharge * 0.6, 0.35 + discharge);
     },

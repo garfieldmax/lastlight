@@ -22,9 +22,18 @@ breaks they walk in and go for people. This was a deliberate change after the
 first playtest: with a tile-walled compound, greedy-steering threats piled up
 against the outside and the night was harmless.
 
-**Threat AI is greedy steering plus a sidestep**, not pathfinding. It works in
-open village streets. It will look stupid in the city map. Grid A* is the fix and
-it is not written yet.
+**Threat and survivor travel use four-way grid A\*.** Routes share the same
+ground/flying traversal rules as collision, follow tile-centre waypoints, and
+consume large fast-forward movement budgets in short collision-safe steps.
+Threats spawn on the base-connected region, so a valid route is guaranteed
+rather than merely requested.
+
+**Threat tactics are content data, not enemy-specific system branches.**
+Swarmers claim different close positions around prey, hunters accelerate toward
+and prioritize exposed survivors, and siege attackers telegraph heavier blows
+before continuing after a breach. Every attack has a windup: leaving its reach
+before the strike turns it into a miss. Anticipation and impact are separate
+simulation events, and attack cadence preserves elapsed time under fast-forward.
 
 **The map is guaranteed connected.** Trees are scattered before buildings are
 stamped, so a doorway used to be able to open straight into a trunk and seal the
@@ -35,13 +44,21 @@ through a tree costs 1, open ground costs 0) and fells only the trees on the
 cheapest route back. Walls and water are never carved, so the fix cannot punch a
 hole through someone's house. Checked over 60 seeds with no unreachable loot.
 
-This is a generation-time guarantee, not runtime pathfinding: a route exists, but
-threats still steer greedily along it.
+The generation guarantee and runtime pathfinder solve different problems:
+generation ensures important places belong to the same walkable region, while
+A* lets an actor actually follow that route.
 
 **Jobs are the only base management.** Foragers make food (never enough alone),
 builders repair the wall (costs scrap), guards shoot anything at the perimeter.
 Three jobs is enough to make the assignment a real choice; more would be noise
-until the loop is proven.
+until the loop is proven. Each job is physical: foragers travel to a nearby
+gathering site and carry a batch home, builders take wall posts, and each guard
+selects and damages one threat rather than contributing abstract damage to every
+target in range. Guards shift between coarse perimeter sectors as a wave
+approaches and claim targets with a penalty that naturally spreads several
+guards across the front. Foragers are visibly counted as "out" in the job HUD
+while exposed and automatically recall at nightfall, making their risk legible
+without turning base jobs into off-screen night casualties.
 
 ## Why 3D was cheap here
 
@@ -153,8 +170,9 @@ flag rather than a new system.
 
 ## Known rough edges
 
-- No pathfinding (above).
 - Threats spawn at map edges and beeline; there is no sense of a front.
+- Actors do not collide with or steer around one another, so a large wave can
+  visually overlap even though every member has a valid route.
 - Nothing to spend medicine on except healing yourself.
 - Characters have body-specific attacks, unsynchronised idles and work/search
   poses. Threats stagger and topple; player and survivor deaths still have no
@@ -162,8 +180,6 @@ flag rather than a new system.
 - Camera yaws on right-drag (`C` re-centres it) but pitch is not controllable.
   Pitch is fixed at play zoom and only drops when you zoom right out, where a
   roof can hide a character.
-- Threats steer greedily and now have ponds to get stuck on. Small convex ponds
-  plus the existing sidestep cope, but this is another argument for A*.
 - Survivors do not trigger the roof fade — only the player does, so a survivor
   standing in a house is invisible until you walk in.
 - No LOD and no culling beyond the frustum: planting is scattered over the whole
@@ -173,8 +189,8 @@ flag rather than a new system.
   survivor's species matters yet — a dragonling guard is no better than a fairy
   one. That is the obvious next place to put depth.
 - The 10-minute prep is real time; most playtests will want ×4.
-- Guards are strong: four of them wipe a five-threat wave before it does much.
-  That is a balance number (`jobs.guardDps`), not a design decision.
+- Guard damage, attack windups and the larger wave curve have their first
+  structural pass but still need playtest tuning together.
 
 ## Next steps, in the order they are worth doing
 
@@ -189,15 +205,14 @@ flag rather than a new system.
    no gameplay is at risk. Saving favourite characters comes with it. Another
    body (bunny, wolf, robot) is roughly one `build*` function plus a species
    entry.
-4. **Grid A\* pathfinding.** Required before the city map is worth building.
-5. **Feedback pass.** Add player/survivor death reactions and combat audio.
+4. **Feedback pass.** Add player/survivor death reactions and combat audio.
    Attack, work, search, stagger and threat topples now cover the visual core.
-6. **Second location (city).** Reuses the generator with different constants;
-   the real work is (4) and denser building layouts.
-7. **Second mode (mammal).** The cheapest of the two remaining modes: same
+5. **Second location (city).** Reuses the generator with different constants;
+   the real work is denser building layouts and tuning route pressure.
+6. **Second mode (mammal).** The cheapest of the two remaining modes: same
    systems, no apocalypse, food loop only. It tests whether the mode data model
    actually holds.
-8. **Save/load.** A run is currently lost on refresh.
+7. **Save/load.** A run is currently lost on refresh.
 
 ## Deliberately deferred
 

@@ -11,9 +11,10 @@ what to build next. This file is how to work on it without breaking things.
 ```bash
 npm run dev        # vite dev server
 npm run typecheck  # tsc --noEmit, covers src/ and tools/
+npm run ai-smoke   # deterministic navigation + worker/combat simulation checks
 npm run smoke      # headless world check, 40 seeds (npm run smoke 5 for a quick one)
 npm run shots      # screenshots the real game in a real GL context -> .shots/
-npm run check      # typecheck + smoke + shots
+npm run check      # typecheck + ai-smoke + smoke + shots
 npm run build      # typecheck + production build
 ```
 
@@ -21,8 +22,14 @@ npm run build      # typecheck + production build
 
 **Typecheck is not verification.** This is a renderer: almost everything that
 goes wrong — a shader that will not compile, geometry in the wrong place, a
-material that renders black — compiles perfectly. Two tools exist so you do not
+material that renders black — compiles perfectly. Three tools exist so you do not
 have to hand-roll a harness every time:
+
+**`npm run ai-smoke`** checks A* routing, ground/flying traversal, large
+fast-forward movement steps, intact-wall containment, generated survivor routes,
+forage/recall and builder cycles, individual guard targeting, and combat cadence
+across time scales. Run it after touching navigation, movement, survivor jobs or
+threat AI.
 
 **`npm run smoke`** builds a world and every render subsystem for 40 seeds under
 Node with a DOM shim (`tools/dom-shim.ts`). It asserts terrain relief and slope
@@ -32,10 +39,10 @@ draw-call counts have not run away. Run it after touching terrain, world
 generation, or anything instanced.
 
 **`npm run shots`** starts Vite in-process, drives headless Chrome through the
-menu and creator into a real run, poses the world (inside a house, rotated,
-dusk, night with a breached wall, dawn with a reinforced wall) and writes PNGs
-to `.shots/`. **Then read the PNGs.** It fails the run on any browser console
-error, which is the only way to catch a broken shader.
+menu and creator into a real run, and writes two representative PNGs to
+`.shots/`: a daylight world overview and a close night fight containing every
+threat type and avatar body. **Then read the PNGs.** It fails the run on any
+browser console error, which is the only way to catch a broken shader.
 
 Run `shots` after any change under `src/render/`, and actually look at the
 images — the last pass had three bugs that every automated check passed:

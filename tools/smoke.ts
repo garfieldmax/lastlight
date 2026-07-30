@@ -24,7 +24,7 @@ import { getLocation } from '../src/content/locations';
 import { Rng } from '../src/core/rng';
 import { CONFIG } from '../src/game/config';
 import { Tile } from '../src/game/types';
-import { generateWorld } from '../src/game/world';
+import { generateWorld, isTileTraversable } from '../src/game/world';
 import { buildVillage } from '../src/render/buildings';
 import { buildCompound } from '../src/render/compound';
 import { buildFlora } from '../src/render/flora';
@@ -74,8 +74,7 @@ function reachableFrom(tiles: Uint8Array, tx: number, tz: number): Uint8Array {
       const nz = z + dz;
       if (nx < 0 || nz < 0 || nx >= CONFIG.mapW || nz >= CONFIG.mapH) continue;
       const next = nz * CONFIG.mapW + nx;
-      const tile = tiles[next]!;
-      if (seen[next] || tile === Tile.Wall || tile === Tile.Water || tile === Tile.Tree) continue;
+      if (seen[next] || !isTileTraversable(tiles[next]!)) continue;
       seen[next] = 1;
       stack.push(next);
     }

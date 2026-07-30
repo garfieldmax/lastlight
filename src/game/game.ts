@@ -1,5 +1,6 @@
 import type { Input } from '../core/input';
 import { CONFIG, NIGHT_START } from './config';
+import { resetNavigation } from './navigation';
 import { pushLog } from './state';
 import { updateBase } from './systems/base';
 import { updatePlayer } from './systems/player';
@@ -54,7 +55,12 @@ export function debugFastForward(state: GameState): void {
   taken.forEach((s, i) => {
     s.status = 'home';
     s.job = jobs[i % jobs.length]!;
-    // They land on the yard together; `driftInsideBase` spreads them out.
+    s.activity = 'idle';
+    s.activityTimer = 0;
+    s.workSite = null;
+    s.targetThreatId = null;
+    resetNavigation(s.navigation);
+    // They land together; their first activity routes each one to a job post.
     s.pos.x = spot.x;
     s.pos.y = spot.y;
   });

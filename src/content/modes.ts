@@ -35,8 +35,12 @@ export interface ThreatKind {
   aggroTiles: number;
   /** Relative share of each wave. */
   weight: number;
-  /** Prefers hitting the base over chasing the player. */
-  siege: boolean;
+  /** High-level combat pattern consumed by the shared threat system. */
+  tactic: 'swarm' | 'hunter' | 'siege';
+  /** Pixel range at which a strike can connect after its windup. */
+  attackRange: number;
+  /** Telegraph time between starting an attack and applying damage. */
+  attackWindup: number;
   color: string;
 }
 
@@ -79,9 +83,21 @@ export const MODES: Mode[] = [
       },
     ],
     threats: [
-      { id: 'zombie', name: 'Zombie', blurb: 'Slow, tough, arrives in crowds.', hp: 30, speed: 42, damage: 9, aggroTiles: 7, weight: 3, siege: false, color: '#7fa05a' },
-      { id: 'parasite', name: 'Parasite', blurb: 'Fast and fragile. Hunts survivors, not walls.', hp: 14, speed: 96, damage: 6, aggroTiles: 12, weight: 2, siege: false, color: '#c76fd0' },
-      { id: 'robot', name: 'Robot', blurb: 'Ignores you. Walks straight at the walls.', hp: 55, speed: 52, damage: 16, aggroTiles: 4, weight: 1, siege: true, color: '#8fb6d6' },
+      {
+        id: 'zombie', name: 'Zombie', blurb: 'Slow, tough, surrounds its prey.',
+        hp: 30, speed: 42, damage: 9, aggroTiles: 7, weight: 3,
+        tactic: 'swarm', attackRange: 28, attackWindup: 0.3, color: '#7fa05a',
+      },
+      {
+        id: 'parasite', name: 'Parasite', blurb: 'Fast, fragile, and hunts exposed survivors.',
+        hp: 14, speed: 96, damage: 6, aggroTiles: 12, weight: 2,
+        tactic: 'hunter', attackRange: 42, attackWindup: 0.45, color: '#c76fd0',
+      },
+      {
+        id: 'robot', name: 'Robot', blurb: 'Telegraphs heavy blows against walls and people.',
+        hp: 55, speed: 52, damage: 16, aggroTiles: 4, weight: 1,
+        tactic: 'siege', attackRange: 32, attackWindup: 0.7, color: '#8fb6d6',
+      },
     ],
   },
   {

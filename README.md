@@ -82,7 +82,8 @@ Ones that fly follow you over trees instead of trailing round them.
    attacks the base perimeter; each night is bigger than the last.
 3. **The squeeze.** Survivors eat. Foragers never quite cover it, so the food
    store falls and you have to keep going back out — which is exactly when it is
-   dangerous to be outside.
+   dangerous to be outside. The job bar marks foragers who are out gathering;
+   they automatically return to the base at nightfall.
 
 Death, or starving out, ends the run. There is no win condition yet; the score
 is nights survived.
@@ -90,7 +91,8 @@ is nights survived.
 ## What is and isn't built
 
 Built: survival mode, village map, character choice, the full prep → night loop,
-looting, rescuing, food economy, jobs, wall levels, three threat types.
+looting, rescuing, physical survivor jobs, wall levels, three distinct threat
+tactics, and live wave counts.
 
 Stubbed on purpose: mammal and magical modes, and the city/forest maps. They are
 declared as data in `src/content/` and appear locked in the menu, so the shape of
@@ -104,13 +106,13 @@ See [DESIGN.md](DESIGN.md) for the model and the next steps.
 src/
   content/     modes, species, threats, locations — pure data
   core/        rng, seeded noise, input, math helpers
-  game/        state, config (every tunable number), world generation
+  game/        state, config, world generation, shared grid navigation
     systems/   player, survivors, threats, base — one file per system
   render/      scene (orchestrator), terrain, sky, flora, buildings,
                compound, props, geo (shared model kit), palette (all colour),
                appearance + avatar (the box model), threat models, preview
   ui/          menu, character creator, HUD — plain DOM over the canvas
-tools/         smoke (headless world check), shots (screenshots the real game)
+tools/         ai-smoke (simulation), smoke (world), shots (real rendering)
 ```
 
 Game logic stays 2D: positions are `x`/`y` in pixels and collision is done
@@ -125,7 +127,7 @@ units). That is why going 3D did not touch a single system file.
 npm run check
 ```
 
-Typecheck, then a headless 40-seed world check (`npm run smoke`), then
-screenshots of the real game in a real GL context (`npm run shots`, writes to
-`.shots/`). The screenshots need Chrome or Edge installed; set `CHROME_PATH` if
-it is somewhere unusual.
+Typecheck, deterministic navigation/job simulation (`npm run ai-smoke`), a
+headless 40-seed world check (`npm run smoke`), then screenshots of the real
+game in a real GL context (`npm run shots`, writes to `.shots/`). The screenshots
+need Chrome or Edge installed; set `CHROME_PATH` if it is somewhere unusual.

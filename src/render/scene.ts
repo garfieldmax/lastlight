@@ -36,7 +36,8 @@ interface Tracked<T> {
   moveWeight: number;
   lastAttackTimer: number;
   attackPhase: number | null;
-  jobKind: 'guard' | 'build' | null;
+  lastImpactSerial: number;
+  jobKind: 'build' | 'forage' | null;
   jobPhase: number | null;
   jobStarted: boolean;
   deathPhase: number | null;
@@ -51,6 +52,7 @@ function track<T>(model: T, pos: Vec): Tracked<T> {
     moveWeight: 0,
     lastAttackTimer: 0,
     attackPhase: null,
+    lastImpactSerial: 0,
     jobKind: null,
     jobPhase: null,
     jobStarted: false,
@@ -446,10 +448,6 @@ export class SceneRenderer {
     motionDt: number,
   ): void {
     const alive = new Set<number>();
-    const guardRange = CONFIG.base.radiusTiles * U + CONFIG.threats.guardReach;
-    const guardTargets = state.threats.filter(
-      (th) => Math.hypot(th.pos.x - state.base.pos.x, th.pos.y - state.base.pos.y) <= guardRange,
-    );
     for (const s of state.survivors) {
       alive.add(s.id);
       let tracked = this.avatars.get(s.id);
@@ -463,36 +461,36 @@ export class SceneRenderer {
       tracked.model.root.position.set(s.pos.x / U, this.groundAt(s.pos), s.pos.y / U);
       if (step.moving) tracked.model.root.rotation.y = Math.atan2(step.dx, step.dy);
 
-      let requestedJob: 'guard' | 'build' | null = null;
-      if (s.status === 'home' && s.job === 'guard' && guardTargets.length > 0) {
-        let target = guardTargets[0]!;
-        let nearest = Number.POSITIVE_INFINITY;
-        for (const candidate of guardTargets) {
-          const d = Math.hypot(candidate.pos.x - s.pos.x, candidate.pos.y - s.pos.y);
-          if (d >= nearest) continue;
-          nearest = d;
-          target = candidate;
-        }
+      const guardTarget =
+        s.targetThreatId === null
+          ? null
+          : state.threats.find((threat) => threat.id === s.targetThreatId) ?? null;
+      if (s.activity === 'guarding' && guardTarget) {
         tracked.model.root.rotation.y = Math.atan2(
-          target.pos.x - s.pos.x,
-          target.pos.y - s.pos.y,
+          guardTarget.pos.x - s.pos.x,
+          guardTarget.pos.y - s.pos.y,
         );
-        const rangedBody = s.appearance.kind === 'fairy' || s.appearance.kind === 'dragon';
-        if (rangedBody || nearest <= CONFIG.player.attackRange) requestedJob = 'guard';
-      } else if (
-        s.status === 'home' &&
-        s.job === 'builder' &&
-        state.base.wallHp < state.base.wallMaxHp
-      ) {
+      } else if (s.activity === 'building') {
         // Builders work outward toward the perimeter instead of hammering the
         // centre of the yard.
         tracked.model.root.rotation.y = Math.atan2(
           s.pos.x - state.base.pos.x,
           s.pos.y - state.base.pos.y,
         );
-        requestedJob = 'build';
       }
 
+      const guardProgress = this.advanceAttack(
+        tracked,
+        s.attackTimer,
+        CONFIG.jobs.guardAttackCooldown,
+        motionDt,
+      );
+      const requestedJob =
+        s.activity === 'building'
+          ? 'build'
+          : s.activity === 'foraging'
+            ? 'forage'
+            : null;
       const job = this.advanceJobAction(
         tracked,
         requestedJob,
@@ -504,8 +502,8 @@ export class SceneRenderer {
         moveWeight: tracked.moveWeight,
         motionTime: this.motionTime + s.id * 0.29,
         idleTime: elapsed + s.id * 0.41,
-        attackProgress: job?.kind === 'guard' ? job.progress : null,
-        searchProgress: null,
+        attackProgress: s.activity === 'guarding' ? guardProgress : null,
+        searchProgress: job?.kind === 'forage' ? job.progress : null,
         workProgress: job?.kind === 'build' ? job.progress : null,
         hurtAmount: 0,
       });
@@ -539,18 +537,28 @@ export class SceneRenderer {
       tracked.model.root.position.set(th.pos.x / U, this.groundAt(th.pos), th.pos.y / U);
       tracked.model.root.rotation.z = 0;
       if (step.moving) tracked.model.root.rotation.y = Math.atan2(step.dx, step.dy);
-      const attackProgress = this.advanceAttack(
+      const attackProgress = this.advanceImpact(
         tracked,
-        th.attackTimer,
-        CONFIG.threats.attackCooldown,
+        th.attackImpactSerial,
+        Math.max(0.5, th.kind.attackWindup * 2),
         motionDt,
       );
+      const anticipationProgress = th.attackPending
+        ? clamp(
+            1 -
+              (th.attackTimer - CONFIG.threats.attackCooldown) /
+                Math.max(0.001, th.kind.attackWindup),
+            0,
+            1,
+          )
+        : null;
       tracked.model.update({
         walkPhase: tracked.phase,
         moveWeight: tracked.moveWeight,
         motionTime: this.motionTime + th.id * 0.29,
         idleTime: elapsed + th.id * 0.29,
         attackProgress,
+        anticipationProgress,
         searchProgress: null,
         workProgress: null,
         hurtAmount: clamp(
@@ -652,12 +660,29 @@ export class SceneRenderer {
     return progress;
   }
 
+  private advanceImpact(
+    tracked: Tracked<unknown>,
+    serial: number,
+    duration: number,
+    motionDt: number,
+  ): number | null {
+    if (serial !== tracked.lastImpactSerial) {
+      tracked.lastImpactSerial = serial;
+      tracked.attackPhase = 0;
+    }
+    if (tracked.attackPhase === null) return null;
+    const progress = tracked.attackPhase;
+    tracked.attackPhase += motionDt / duration;
+    if (tracked.attackPhase >= 1) tracked.attackPhase = null;
+    return progress;
+  }
+
   private advanceJobAction(
     tracked: Tracked<unknown>,
-    requested: 'guard' | 'build' | null,
+    requested: 'build' | 'forage' | null,
     motionDt: number,
     phaseOffset: number,
-  ): { kind: 'guard' | 'build'; progress: number } | null {
+  ): { kind: 'build' | 'forage'; progress: number } | null {
     if (requested !== null && tracked.jobKind !== requested) {
       tracked.jobKind = requested;
       tracked.jobPhase = tracked.jobStarted ? 0 : phaseOffset;
@@ -671,9 +696,9 @@ export class SceneRenderer {
     const kind = tracked.jobKind;
     const progress = tracked.jobPhase;
     const cooldown =
-      kind === 'guard'
-        ? CONFIG.jobs.guardAttackCooldown
-        : CONFIG.jobs.builderWorkCooldown;
+      kind === 'build'
+        ? CONFIG.jobs.builderWorkCooldown
+        : CONFIG.jobs.forageWorkCooldown;
     tracked.jobPhase += motionDt / cooldown;
     if (tracked.jobPhase >= 1) {
       tracked.jobPhase = null;

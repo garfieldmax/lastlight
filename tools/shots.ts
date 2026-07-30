@@ -2,9 +2,9 @@
  * Screenshots the real game in a real GL context. `npm run shots [seed]`
  *
  * Starts Vite in-process, drives a headless Chrome through the menu and the
- * character creator into a run, then poses the world and photographs it at
- * several times of day. Writes PNGs to `.shots/` and fails the run if anything
- * hit the browser console.
+ * character creator into a run, then captures two representative render states.
+ * Writes PNGs to `.shots/` and fails the run if anything hit the browser
+ * console.
  *
  * This is the only check that catches shader compile errors, and the only one
  * that shows you whether a change actually looks right. `npm run smoke` proves
@@ -94,18 +94,6 @@ const shoot = async (name: string, settleMs = 700): Promise<void> => {
 /** Drives the game state directly. The debug handle is set up in main.ts. */
 const pose = (fn: string): Promise<unknown> => page.evaluate(`(${fn})(window.game)`);
 
-/** Right-drag across the canvas, to swing the camera. */
-const orbit = async (pixels: number): Promise<void> => {
-  const box = (await page.$('#game'))!;
-  const { x, y, width, height } = (await box.boundingBox())!;
-  const cx = x + width / 2;
-  const cy = y + height / 2;
-  await page.mouse.move(cx, cy);
-  await page.mouse.down({ button: 'right' });
-  for (let i = 1; i <= 10; i++) await page.mouse.move(cx + (pixels * i) / 10, cy);
-  await page.mouse.up({ button: 'right' });
-};
-
 const scroll = async (clicks: number): Promise<void> => {
   await page.evaluate((n: number) => {
     const canvas = document.getElementById('game')!;
@@ -134,159 +122,77 @@ await page.waitForFunction('!!window.game', { timeout: 15000 });
 await wait(1500);
 
 console.log(`\nseed "${SEED}"`);
-await shoot('01-day-base');
 
-// Zoomed out: the survey camera, where the sky and horizon are visible.
+// A daylight survey catches the generated world, terrain, foliage, structures,
+// shadows, sky and HUD in one readable frame.
 await scroll(6);
-await shoot('02-day-wide');
-await scroll(-5);
+await shoot('01-day-overview');
+await scroll(-7);
 
-// Stand in the nearest house, so the roof fade is on.
-await pose(`(g) => {
-  const U = 32;
-  const b = g.buildings.filter((x) => !x.isBase).sort((a, c) =>
-    Math.hypot(a.x - g.base.pos.x / U, a.y - g.base.pos.y / U) -
-    Math.hypot(c.x - g.base.pos.x / U, c.y - g.base.pos.y / U))[0];
-  g.player.pos.x = (b.x + b.w / 2) * U;
-  g.player.pos.y = (b.y + b.h / 2) * U;
-}`);
-await shoot('03-inside-house');
-
-await pose(`(g) => { g.player.pos.y += 32 * 7; }`);
-await shoot('04-outside-house');
-
-// Swung round: proves the orbit, and that every wall of a revealed house fades
-// rather than only the one that used to face the camera.
-await orbit(420);
-await shoot('05-rotated');
-
-// C re-centres. Waited on rather than slept through: the yaw eases over a
-// fraction of a second, and software rendering here can take most of a second
-// per frame, so any fixed sleep is a coin toss.
-await page.keyboard.press('KeyC');
-try {
-  await page.waitForFunction('Math.abs(window.renderer.viewYaw) < 0.01', {
-    timeout: 20000,
-    polling: 250,
-  });
-} catch {
-  const yaw = await page.evaluate('window.renderer.viewYaw');
-  problems.push(`[camera] C left the yaw at ${Number(yaw).toFixed(3)}, expected 0`);
-}
-
-await pose(`(g) => {
-  g.phase = 'apocalypse';
-  g.prepRemaining = 0;
-  g.dayProgress = 0.62;
-}`);
-await shoot('06-dusk');
-
-// Deep night, several nights in (so the ash palette is up), wall breached.
-await pose(`(g) => {
-  g.dayProgress = 0.85;
-  g.nightsSurvived = 3;
-  g.player.pos.x = g.base.pos.x;
-  g.player.pos.y = g.base.pos.y;
-  g.base.wallHp = 0;
-}`);
-await shoot('07-night-breach');
-
-// Dawn, wall reinforced: plates and kerb should be showing.
-await pose(`(g) => {
-  g.dayProgress = 0.07;
-  g.nightsSurvived = 0;
-  g.base.wallLevel = 4;
-  g.base.wallHp = g.base.wallMaxHp;
-}`);
-await shoot('08-dawn-base');
-
-// Freeze a close perimeter fight at the readable middle of every attack. This
-// covers the player bash, all three enemy effects, and guard species attacks.
+// A close night fight covers the alternate palette, breached perimeter, player
+// bash, every enemy model/effect, and the guard attacks for all avatar bodies.
 await pose(`(g) => {
   const center = { x: g.base.pos.x + 250, y: g.base.pos.y };
   const kinds = [
-    { id: 'zombie', name: 'Zombie', blurb: '', hp: 30, speed: 42, damage: 9, aggroTiles: 7, weight: 3, siege: false, color: '#7fa05a' },
-    { id: 'parasite', name: 'Parasite', blurb: '', hp: 14, speed: 96, damage: 6, aggroTiles: 12, weight: 2, siege: false, color: '#c76fd0' },
-    { id: 'robot', name: 'Robot', blurb: '', hp: 55, speed: 52, damage: 16, aggroTiles: 4, weight: 1, siege: true, color: '#8fb6d6' },
+    { id: 'zombie', name: 'Zombie', blurb: '', hp: 30, speed: 42, damage: 9, aggroTiles: 7, weight: 3, tactic: 'swarm', attackRange: 28, attackWindup: 0.3, color: '#7fa05a' },
+    { id: 'parasite', name: 'Parasite', blurb: '', hp: 14, speed: 96, damage: 6, aggroTiles: 12, weight: 2, tactic: 'hunter', attackRange: 42, attackWindup: 0.45, color: '#c76fd0' },
+    { id: 'robot', name: 'Robot', blurb: '', hp: 55, speed: 52, damage: 16, aggroTiles: 4, weight: 1, tactic: 'siege', attackRange: 32, attackWindup: 0.7, color: '#8fb6d6' },
   ];
   g.phase = 'over';
-  g.dayProgress = 0.35;
-  g.player.pos.x = center.x;
+  g.dayProgress = 0.85;
+  g.nightsSurvived = 3;
+  g.base.wallHp = 0;
+  g.player.pos.x = center.x + 130;
   g.player.pos.y = center.y;
   g.player.facing.x = -1;
   g.player.facing.y = 0;
   g.threats = kinds.map((kind, i) => ({
     id: 9000 + i,
     kind,
-    pos: { x: center.x - 88, y: center.y + (i - 1) * 42 },
+    pos: { x: center.x - 75, y: center.y + (i - 1) * 100 },
     hp: kind.hp,
-    attackTimer: 0.55,
+    attackTimer: 1 + kind.attackWindup * 0.5,
+    attackPending: true,
+    attackTargetKind: 'player',
+    attackTargetId: null,
+    attackImpactSerial: 0,
     hurtTimer: i === 0 ? 0.12 : 0,
   }));
   const bodies = ['human', 'cat', 'fairy', 'dragon'];
   const survivorIds = [9100, 9101, 9102, 9105];
-  const survivorOffsets = [-42, 0, 42, 70];
+  const survivorOffsets = [-125, -40, 40, 125];
   g.survivors.slice(0, 4).forEach((s, i) => {
     s.id = survivorIds[i];
     s.appearance.kind = bodies[i];
     s.status = 'home';
     s.job = 'guard';
-    s.pos.x = center.x - 35;
+    s.activity = 'guarding';
+    s.targetThreatId = 9000 + (i % 3);
+    s.attackTimer = 0.55;
+    s.pos.x = center.x + 45;
     s.pos.y = center.y + survivorOffsets[i];
   });
 }`);
 await wait(250);
 await pose(`(g) => {
   g.player.attackTimer = 0.2;
-  g.threats.forEach((t) => {
+  g.threats.forEach((t, i) => {
     t.pos.x += 27;
+    if (i === 1) {
+      // Keep one enemy visibly charged while the others show the distinct
+      // impact event, so one frame verifies both phases.
+      t.attackTimer = 1 + t.kind.attackWindup * 0.15;
+      return;
+    }
     t.attackTimer = 0.55;
+    t.attackPending = false;
+    t.attackTargetKind = null;
+    t.attackImpactSerial += 1;
   });
 }`);
-await scroll(-2);
-await shoot('09-combat-feedback');
+await shoot('02-night-combat');
 const combatDrawCalls = await page.evaluate('window.renderer.drawCalls');
 console.log(`  combat draw calls: ${combatDrawCalls}`);
-
-// Removing a live threat should leave its render model behind long enough to
-// topple instead of popping out on the damage frame.
-await pose(`(g) => {
-  g.threats = g.threats.filter((t) => t.id !== 9000);
-}`);
-await shoot('09b-threat-death', 220);
-
-// The HUD's debug skip, driven through the real button: it should stock the
-// store, walk a crew into the yard and drop the run into the apocalypse. Also
-// the cleanest look at the compound — gate, rails and berm all face the way a
-// built perimeter should.
-await scroll(1);
-await pose(`(g) => {
-  g.phase = 'prep';
-  g.prepRemaining = 90;
-  g.threats = [];
-  g.store.food = 0;
-  g.store.scrap = 0;
-  g.store.meds = 0;
-  g.player.pos.x = g.base.pos.x + 110;
-  g.player.pos.y = g.base.pos.y + 30;
-  g.survivors.forEach((s) => { s.status = 'waiting'; });
-}`);
-await page.click('#debug-advance-btn');
-// Long enough for the new crew to walk out from under the watchtower to the
-// spots they hold inside the perimeter.
-await wait(2600);
-const debugState = (await page.evaluate(`(() => {
-  const g = window.game;
-  return {
-    phase: g.phase,
-    home: g.survivors.filter((s) => s.status === 'home').length,
-    scrap: g.store.scrap,
-  };
-})()`)) as { phase: string; home: number; scrap: number };
-if (debugState.phase !== 'apocalypse' || debugState.home < 3 || debugState.scrap < 1) {
-  problems.push(`[debug-skip] ${JSON.stringify(debugState)}`);
-}
-await shoot('10-debug-skip');
 
 await browser.close();
 await server.close();

@@ -40,26 +40,64 @@ export const CONFIG = {
   },
 
   jobs: {
-    /** Food produced per forager per minute. Never enough on its own. */
+    /** Target average food production per forager per minute. */
     forageFoodPerMin: 0.9,
+    /** Work portion of a forage trip; travel makes the full cycle longer. */
+    forageWorkSeconds: 30,
+    /** A visible trip pays in a batch rather than continuously at the base. */
+    forageFoodPerTrip: 0.6,
+    /** Forage sites sit beyond the safe yard but remain in the nearby village. */
+    forageMinTiles: 7,
+    forageMaxTiles: 12,
+    survivorWorkSpeed: 90,
+    /** Exposed workers abandon their task when a threat comes this close. */
+    dangerRangeTiles: 5,
     /** Wall HP repaired per builder per second. */
     repairHpPerSec: 1.6,
-    /** Damage per guard per second against threats inside the base radius. */
+    /** Damage per second dealt by each guard to one selected threat. */
     guardDps: 7,
-    /** Visual attack cadence for individual guards; damage remains aggregate DPS. */
+    /** Individual guard attack cadence. */
     guardAttackCooldown: 0.9,
+    /** Target-claim penalty spreads several guards across a wave. */
+    guardClaimPenalty: 96,
+    /** Guards move between coarse perimeter sectors instead of chasing every pixel. */
+    guardResponseSectors: 12,
+    guardRepositionDistance: 20,
     /** Visual work cadence while a damaged wall is actively being repaired. */
     builderWorkCooldown: 1.1,
+    /** Visual gather cadence while a forager is working. */
+    forageWorkCooldown: 1.4,
+  },
+
+  combat: {
+    /** Prevent pathological fast-forward frames from emitting unbounded attacks. */
+    maxAttackEventsPerUpdate: 8,
+  },
+
+  navigation: {
+    /** AI collision is sampled in short moves so ×16 cannot tunnel through a tile. */
+    maxMoveStep: 8,
+    waypointRadius: 3,
+    repathSeconds: 0.35,
+    stuckSeconds: 0.5,
+    survivorRadius: 8,
+    threatRadius: 9,
+    followDistance: 34,
+    followSpeed: 145,
   },
 
   threats: {
     /** Threats in the first night wave. */
-    baseWave: 5,
+    baseWave: 8,
     /** Extra threats added per night survived. */
-    wavePerNight: 4,
+    wavePerNight: 5,
     /** Trickle spawns during daylight, per minute. */
-    dayTricklePerMin: 2,
+    dayTricklePerMin: 3,
     attackCooldown: 1.0,
+    /** Hunters accelerate on their final approach to exposed prey. */
+    hunterPursuitMultiplier: 1.25,
+    /** Swarm attackers claim different close-in positions around one target. */
+    swarmSpacing: 18,
     /** Extra pixels beyond the perimeter that guards can shoot into. */
     guardReach: 50,
   },

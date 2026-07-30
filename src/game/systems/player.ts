@@ -1,6 +1,7 @@
 import type { Input } from '../../core/input';
 import { dist } from '../../core/math';
 import { CONFIG } from '../config';
+import { resetNavigation } from '../navigation';
 import { carriedTotal, carryCapacity, homeSurvivors, pushLog } from '../state';
 import type { Container, GameState, JobId, ResourceId, Survivor } from '../types';
 import { moveWithCollision } from '../world';
@@ -73,6 +74,9 @@ function handleInteract(state: GameState, input: Input, dt: number, ctx: Context
 
   if (ctx.survivor) {
     ctx.survivor.status = 'following';
+    ctx.survivor.activity = 'following';
+    ctx.survivor.workSite = null;
+    resetNavigation(ctx.survivor.navigation);
     pushLog(state, `${ctx.survivor.name} is following you.`, 'good');
     return;
   }
@@ -218,6 +222,11 @@ function assignJob(state: GameState, job: JobId): void {
   candidates.sort((a, b) => (counts.get(b.job) ?? 0) - (counts.get(a.job) ?? 0));
   const picked = candidates[0]!;
   picked.job = job;
+  picked.activity = picked.carriedFood > 0 ? 'returning' : 'idle';
+  picked.activityTimer = 0;
+  picked.workSite = null;
+  picked.targetThreatId = null;
+  resetNavigation(picked.navigation);
   pushLog(state, `${picked.name} is now a ${job}.`, 'info');
 }
 

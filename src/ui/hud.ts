@@ -33,6 +33,7 @@ export class Hud {
   private scrap = el('stat-scrap');
   private meds = el('stat-meds');
   private people = el('stat-people');
+  private threats = el('stat-threats');
   private wall = el('stat-wall');
   private hpFill = el('hp-fill');
   private hpLabel = el('hp-label');
@@ -112,6 +113,7 @@ export class Hud {
     const home = homeSurvivors(state);
     const rescued = state.survivors.filter((s) => s.status !== 'waiting').length;
     this.people.textContent = `${home.length}/${rescued}`;
+    this.threats.textContent = String(state.threats.length);
     this.wall.textContent =
       state.base.wallHp <= 0
         ? 'BREACHED'
@@ -128,8 +130,14 @@ export class Hud {
 
     const counts: Record<JobId, number> = { forager: 0, builder: 0, guard: 0 };
     for (const s of home) counts[s.job] += 1;
+    const foragersOut = home.filter(
+      (s) =>
+        s.job === 'forager' &&
+        Math.hypot(s.pos.x - state.base.pos.x, s.pos.y - state.base.pos.y) >
+          CONFIG.base.radiusTiles * CONFIG.tile,
+    ).length;
     this.jobs.innerHTML =
-      `<span>[1] Forage <b>${counts.forager}</b></span>` +
+      `<span>[1] Forage <b>${counts.forager}</b>${foragersOut > 0 ? `<em>${foragersOut} out</em>` : ''}</span>` +
       `<span>[2] Build <b>${counts.builder}</b></span>` +
       `<span>[3] Guard <b>${counts.guard}</b></span>`;
 

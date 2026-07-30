@@ -56,6 +56,7 @@ canvas#game { display: block; width: 100%; height: 100%; }
 .stat.scrap b { color: var(--warn); }
 .stat.meds b { color: var(--bad); }
 .stat.people b { color: var(--accent); }
+.stat.threats b { color: #ef758a; }
 .stat.low b, .stat.low i { color: var(--bad) !important; }
 
 .time-controls {
@@ -110,6 +111,7 @@ canvas#game { display: block; width: 100%; height: 100%; }
   border-radius: 6px; padding: 6px 8px;
 }
 #jobs b { color: var(--text); }
+#jobs em { color: var(--warn); font-size: 9px; font-style: normal; margin-left: 3px; }
 
 #log {
   position: absolute; right: 14px; top: 80px;

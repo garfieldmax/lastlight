@@ -6,8 +6,6 @@ import { CONFIG } from './config';
 import type { Building, Container, Doorway, ResourceId } from './types';
 import { Tile } from './types';
 
-const SOLID = new Set<number>([Tile.Tree, Tile.Water, Tile.Wall]);
-
 export interface WorldGen {
   tiles: Uint8Array;
   buildings: Building[];
@@ -26,11 +24,15 @@ export function setTile(tiles: Uint8Array, tx: number, ty: number, v: number): v
   tiles[ty * CONFIG.mapW + tx] = v;
 }
 
+/** Authoritative traversal rule shared by collision, navigation and checks. */
+export function isTileTraversable(tile: number, flying = false): boolean {
+  if (flying) return tile !== Tile.Wall;
+  return tile !== Tile.Tree && tile !== Tile.Water && tile !== Tile.Wall;
+}
+
 export function isSolidAtPixel(tiles: Uint8Array, x: number, y: number, flying = false): boolean {
   const tile = tileAt(tiles, Math.floor(x / CONFIG.tile), Math.floor(y / CONFIG.tile));
-  // Flyers clear trees and water; a building wall still stops them.
-  if (flying) return tile === Tile.Wall;
-  return SOLID.has(tile);
+  return !isTileTraversable(tile, flying);
 }
 
 /**
@@ -334,13 +336,9 @@ function connectBuildings(tiles: Uint8Array, doors: Door[], basePos: Vec): void 
   }
 }
 
-function walkable(tile: number): boolean {
-  return tile !== Tile.Wall && tile !== Tile.Water && tile !== Tile.Tree;
-}
-
 function floodFill(tiles: Uint8Array, start: number): Uint8Array {
   const seen = new Uint8Array(tiles.length);
-  if (!walkable(tiles[start]!)) return seen;
+  if (!isTileTraversable(tiles[start]!)) return seen;
   const queue = [start];
   seen[start] = 1;
   while (queue.length > 0) {
@@ -352,7 +350,7 @@ function floodFill(tiles: Uint8Array, start: number): Uint8Array {
       const ny = ty + dy;
       if (nx < 0 || ny < 0 || nx >= CONFIG.mapW || ny >= CONFIG.mapH) continue;
       const next = ny * CONFIG.mapW + nx;
-      if (seen[next] || !walkable(tiles[next]!)) continue;
+      if (seen[next] || !isTileTraversable(tiles[next]!)) continue;
       seen[next] = 1;
       queue.push(next);
     }
@@ -407,7 +405,7 @@ function carveToReachable(tiles: Uint8Array, from: number, reachable: Uint8Array
 }
 
 /** A walkable tile centre near `pos`, searched outward in rings. */
-export function findOpenNear(tiles: Uint8Array, pos: Vec, maxRings = 12): Vec {
+export function findOpenNear(tiles: Uint8Array, pos: Vec, maxRings = 12, flying = false): Vec {
   const cx = Math.floor(pos.x / CONFIG.tile);
   const cy = Math.floor(pos.y / CONFIG.tile);
   for (let r = 0; r <= maxRings; r++) {
@@ -415,7 +413,7 @@ export function findOpenNear(tiles: Uint8Array, pos: Vec, maxRings = 12): Vec {
       for (let dx = -r; dx <= r; dx++) {
         if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
         const t = tileAt(tiles, cx + dx, cy + dy);
-        if (!SOLID.has(t)) return tileCenter(cx + dx, cy + dy);
+        if (isTileTraversable(t, flying)) return tileCenter(cx + dx, cy + dy);
       }
     }
   }
