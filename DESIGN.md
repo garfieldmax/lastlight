@@ -55,6 +55,69 @@ One exception, and it is deliberate: `Appearance` lives in `src/render/` and is
 stored on `Setup` and `Survivor`. Appearance is save data, not rendering state,
 so if it ever grows teeth (traits tied to looks) it should move to `content/`.
 
+## The landscape
+
+The presentation pass added terrain, planting, buildings, sky and props without
+moving a single system file. Everything hangs off one rule:
+
+**The simulation is flat and stays flat.** `Terrain.heightAt(x, z)` in
+`src/render/terrain.ts` is a render-time lookup that decides where a character's
+feet are drawn. Collision, steering and the connectivity guarantee never see it.
+A hill can therefore never block anything — which is the whole reason terrain
+was cheap to add.
+
+Because a hill cannot block, it must not *hide* either. Two numbers enforce that
+and they are gameplay numbers wearing art clothes:
+
+- `RELIEF` — total peak-to-trough height over the map. Every seed is normalised
+  to it, so no seed gets a mountain.
+- `MAX_STEP` — the largest height change between neighbouring cells. A
+  relaxation pass irons out anything steeper.
+
+House pads and the base yard are stamped *level* after that relaxation, which
+can leave their skirts too steep, so the relaxation runs a second time with the
+levelled ground pinned via a `locked` mask. The base yard in particular must be
+dead flat or the perimeter fight stops being readable.
+
+**Buildings are no longer rendered from `Tile.Wall`.** The generator already
+hands over each footprint as a rectangle with a door on it, so
+`src/render/buildings.ts` builds real architecture from the rectangle — walls
+assembled as solid columns between punched openings, a pitched roof with eaves
+and a ridge, chimney, porch, decay. Tiles still do collision, untouched. The
+door position now rides on `Building.door`; that is the only sim-side field the
+whole pass added.
+
+Roofs solved the old "you cannot see inside" problem by fading. A house is three
+meshes: an opaque shell (plinth, floor, furniture), the walls, and the roof.
+Standing inside drops the walls to 42% and the roof to 10% — the roof has to go
+further than the walls, or the house reads as a bare slab with furniture on it
+rather than a room you are in. That split is why interiors are worth furnishing.
+
+All four walls fade, not just the near one. The camera can be swung with the
+right mouse button, so there is no fixed camera-side wall to single out.
+
+**Ponds are the only generator change.** Deliberately ponds and not a river:
+`connectBuildings` is not allowed to carve water, so a watercourse across the
+map could seal buildings off permanently. A convex blob away from the roads can
+always be walked around, and any pond that lands inside the base yard is drained
+when the yard is cleared. Checked over 40 seeds with no unreachable loot.
+
+**Everything is instanced and merged.** A whole tree or house is one geometry
+with its colours baked into vertices (`src/render/geo.ts`), so the entire map
+draws in about 50 calls and ~180k triangles. Keep it that way: the fastest route
+to a dead frame rate here is one material per part.
+
+Grass tufts have their vertex normals forced to point up. Their real normals are
+horizontal, so an overhead sun barely touches them and a meadow renders as dark
+scratches on the ground. Their texture also has mipmaps disabled, because
+averaging an alpha-cut blade with its transparent surroundings drops most texels
+under the alpha test and the field turns to speckle.
+
+The sky dome is only directly visible when you zoom out — the play camera pitch
+is too steep to show it. Zooming past ~1.3 drops the pitch into a survey view
+so the horizon comes into frame; the rest of the time the sky is still doing
+work, driving the sun colour, the ambient, the exposure and the fog colour.
+
 ## Character creator
 
 The creator is the feature the game is actually for, so it gets more surface than
@@ -94,9 +157,15 @@ flag rather than a new system.
 - Threats spawn at map edges and beeline; there is no sense of a front.
 - Nothing to spend medicine on except healing yourself.
 - Animation is one walk cycle and a bob. No attack swing, no death, no idle.
-- Buildings have no roofs (so you can see inside from the camera angle) and no
-  interior clutter.
-- Camera is fixed-angle and only zooms; it cannot be rotated.
+- Camera yaws on right-drag (`C` re-centres it) but pitch is not controllable.
+  Pitch is fixed at play zoom and only drops when you zoom right out, where a
+  roof can hide a character.
+- Threats steer greedily and now have ponds to get stuck on. Small convex ponds
+  plus the existing sidestep cope, but this is another argument for A*.
+- Survivors do not trigger the roof fade — only the player does, so a survivor
+  standing in a house is invisible until you walk in.
+- No LOD and no culling beyond the frustum: planting is scattered over the whole
+  map at load. Fine at 70×70, will need attention for the city.
 - Survivors have no personality: no names on screen, no traits, no morale. They
   vary by body and look, and flyers travel like flyers, but nothing else about a
   survivor's species matters yet — a dragonling guard is no better than a fairy

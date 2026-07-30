@@ -3,7 +3,7 @@ import type { Vec } from '../core/math';
 import { clamp } from '../core/math';
 import type { Rng } from '../core/rng';
 import { CONFIG } from './config';
-import type { Building, Container, ResourceId } from './types';
+import type { Building, Container, Doorway, ResourceId } from './types';
 import { Tile } from './types';
 
 const SOLID = new Set<number>([Tile.Tree, Tile.Water, Tile.Wall]);
@@ -89,6 +89,9 @@ export function generateWorld(loc: Location, rng: Rng): WorldGen {
   carveRoad(tiles, Math.floor(mapW * 0.24), 0, mapH, 2, 'v');
   carveRoad(tiles, Math.floor(mapW * 0.76), 0, mapH, 2, 'v');
 
+  // Ponds, before anything else claims the ground.
+  carvePonds(tiles, rng, midX, midY);
+
   // Trees on open ground.
   for (let i = 0; i < tiles.length; i++) {
     if (tiles[i] === Tile.Grass && rng.chance(loc.treeDensity)) tiles[i] = Tile.Tree;
@@ -104,11 +107,13 @@ export function generateWorld(loc: Location, rng: Rng): WorldGen {
     const h = rng.int(loc.buildingMin, loc.buildingMax + 1);
     const x = rng.int(2, mapW - w - 2);
     const y = rng.int(2, mapH - h - 2);
-    const candidate: Building = { x, y, w, h, isBase: false };
+    const candidate: Building = { x, y, w, h, isBase: false, door: { x, y, dx: 0, dy: -1 } };
     if (buildings.some((b) => overlaps(b, candidate, 2))) continue;
-    if (touchesRoadOnly(tiles, candidate)) continue;
+    if (touchesBlocked(tiles, candidate)) continue;
+    const door = stampBuilding(tiles, candidate, rng);
+    candidate.door = door;
     buildings.push(candidate);
-    doors.push(stampBuilding(tiles, candidate, rng));
+    doors.push(door);
   }
 
   // The base is whichever building sits closest to the map centre.
@@ -140,14 +145,17 @@ export function generateWorld(loc: Location, rng: Rng): WorldGen {
     }
   }
 
-  // Clear the ground inside the perimeter: no trees in the yard.
+  // Clear the ground inside the perimeter: no trees and no water in the yard.
+  // Ponds are carved before the base building is known, so one can land here;
+  // draining it keeps the yard walkable and, for the renderer, dead level.
   const baseTx = Math.floor(basePos.x / CONFIG.tile);
   const baseTy = Math.floor(basePos.y / CONFIG.tile);
-  const yard = Math.ceil(CONFIG.base.radiusTiles);
+  const yard = Math.ceil(CONFIG.base.radiusTiles) + 2;
   for (let ty = baseTy - yard; ty <= baseTy + yard; ty++) {
     for (let tx = baseTx - yard; tx <= baseTx + yard; tx++) {
-      if (Math.hypot(tx - baseTx, ty - baseTy) > CONFIG.base.radiusTiles) continue;
-      if (tileAt(tiles, tx, ty) === Tile.Tree) setTile(tiles, tx, ty, Tile.Grass);
+      if (Math.hypot(tx - baseTx, ty - baseTy) > CONFIG.base.radiusTiles + 2) continue;
+      const t = tileAt(tiles, tx, ty);
+      if (t === Tile.Tree || t === Tile.Water) setTile(tiles, tx, ty, Tile.Grass);
     }
   }
 
@@ -208,23 +216,65 @@ function overlaps(a: Building, b: Building, pad: number): boolean {
   );
 }
 
-/** Reject footprints that would sit on top of a road. */
-function touchesRoadOnly(tiles: Uint8Array, b: Building): boolean {
-  for (let ty = b.y; ty < b.y + b.h; ty++) {
-    for (let tx = b.x; tx < b.x + b.w; tx++) {
-      if (tileAt(tiles, tx, ty) === Tile.Road) return true;
+/** Reject footprints that would sit on top of a road or in the water. */
+function touchesBlocked(tiles: Uint8Array, b: Building): boolean {
+  for (let ty = b.y - 1; ty <= b.y + b.h; ty++) {
+    for (let tx = b.x - 1; tx <= b.x + b.w; tx++) {
+      const t = tileAt(tiles, tx, ty);
+      if (t === Tile.Road || t === Tile.Water) return true;
     }
   }
   return false;
 }
 
-/** A doorway plus the direction that leads out of the building. */
-interface Door {
-  x: number;
-  y: number;
-  dx: number;
-  dy: number;
+/**
+ * A couple of ponds in the low ground. Deliberately ponds and not a river: the
+ * connectivity guarantee never carves water, so a watercourse across the map
+ * could seal buildings off for good. A convex blob away from the roads and the
+ * base yard can always be walked around.
+ */
+function carvePonds(tiles: Uint8Array, rng: Rng, avoidX: number, avoidY: number): void {
+  const { mapW, mapH } = CONFIG;
+  const count = rng.int(1, 4);
+  for (let i = 0; i < count; i++) {
+    for (let attempt = 0; attempt < 40; attempt++) {
+      const cx = rng.int(7, mapW - 7);
+      const cy = rng.int(7, mapH - 7);
+      if (Math.hypot(cx - avoidX, cy - avoidY) < CONFIG.base.radiusTiles + 10) continue;
+      const radius = rng.range(2.2, 4.0);
+      // Irregular outline: eight radii around the compass, interpolated.
+      const lobes = Array.from({ length: 8 }, () => rng.range(0.72, 1.22));
+      if (!areaClear(tiles, cx, cy, radius + 2)) continue;
+      for (let ty = Math.floor(cy - radius - 1); ty <= Math.ceil(cy + radius + 1); ty++) {
+        for (let tx = Math.floor(cx - radius - 1); tx <= Math.ceil(cx + radius + 1); tx++) {
+          const dx = tx - cx;
+          const dy = ty - cy;
+          const d = Math.hypot(dx, dy);
+          if (d > radius * 1.25) continue;
+          const angle = ((Math.atan2(dy, dx) + Math.PI * 2) % (Math.PI * 2)) / (Math.PI * 2);
+          const slot = angle * 8;
+          const a = lobes[Math.floor(slot) % 8]!;
+          const b = lobes[(Math.floor(slot) + 1) % 8]!;
+          const f = slot - Math.floor(slot);
+          if (d <= radius * (a + (b - a) * f)) setTile(tiles, tx, ty, Tile.Water);
+        }
+      }
+      break;
+    }
+  }
 }
+
+/** True when every tile in the square is still plain grass. */
+function areaClear(tiles: Uint8Array, cx: number, cy: number, radius: number): boolean {
+  for (let ty = Math.floor(cy - radius); ty <= Math.ceil(cy + radius); ty++) {
+    for (let tx = Math.floor(cx - radius); tx <= Math.ceil(cx + radius); tx++) {
+      if (tileAt(tiles, tx, ty) !== Tile.Grass) return false;
+    }
+  }
+  return true;
+}
+
+type Door = Doorway;
 
 function stampBuilding(tiles: Uint8Array, b: Building, rng: Rng): Door {
   for (let ty = b.y; ty < b.y + b.h; ty++) {

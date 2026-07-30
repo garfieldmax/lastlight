@@ -30,7 +30,9 @@ Then open http://localhost:5180.
 | `1` `2` `3` | Reassign one survivor to forager / builder / guard, inside the base |
 | `T` | Fast-forward ×1 → ×4 → ×16 |
 | `P` | Pause |
-| Scroll wheel | Zoom the camera in and out |
+| Scroll wheel | Zoom. Zoom right out and the camera drops into a survey view of the landscape |
+| Right-drag | Swing the camera around. Movement stays screen-relative, so `W` is always "away from you" |
+| `C` | Swing the view back to north |
 
 The same speed and pause controls sit in the top bar next to the clock, so you
 do not have to remember the keys.
@@ -101,12 +103,14 @@ See [DESIGN.md](DESIGN.md) for the model and the next steps.
 ```
 src/
   content/     modes, species, threats, locations — pure data
-  core/        rng, input, math helpers
+  core/        rng, seeded noise, input, math helpers
   game/        state, config (every tunable number), world generation
     systems/   player, survivors, threats, base — one file per system
-  render/      appearance + avatar (the box model), threat models,
-               preview turntable, scene (the Three.js world)
+  render/      scene (orchestrator), terrain, sky, flora, buildings,
+               compound, props, geo (shared model kit), palette (all colour),
+               appearance + avatar (the box model), threat models, preview
   ui/          menu, character creator, HUD — plain DOM over the canvas
+tools/         smoke (headless world check), shots (screenshots the real game)
 ```
 
 Game logic stays 2D: positions are `x`/`y` in pixels and collision is done
@@ -114,3 +118,14 @@ against the tile grid. The renderer maps that onto the scene (`x, 0, y` in tile
 units). That is why going 3D did not touch a single system file.
 
 `src/game/config.ts` holds all the balance numbers in one object. Start there.
+
+## Checks
+
+```bash
+npm run check
+```
+
+Typecheck, then a headless 40-seed world check (`npm run smoke`), then
+screenshots of the real game in a real GL context (`npm run shots`, writes to
+`.shots/`). The screenshots need Chrome or Edge installed; set `CHROME_PATH` if
+it is somewhere unusual.

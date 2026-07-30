@@ -2,21 +2,22 @@ import * as THREE from 'three';
 import { clamp, type Vec } from '../core/math';
 import { CONFIG, NIGHT_START } from '../game/config';
 import type { Container, GameState, ResourceId } from '../game/types';
-import { Tile } from '../game/types';
 import { animateAvatar, buildAvatar, disposeAvatar, type Avatar } from './avatar';
+import { buildVillage, type Village } from './buildings';
+import { buildCompound, type Compound } from './compound';
+import { buildFlora, type Flora } from './flora';
+import { box, mergeParts } from './geo';
+import { paletteFor, sampleSky, shade, type SkySample } from './palette';
+import { buildProps, type Props } from './props';
+import { Sky } from './sky';
+import { Terrain } from './terrain';
 import { buildThreatModel, type ThreatModel } from './threatModel';
 
 /** Game logic is in pixels; the scene is in tiles. */
 const U = CONFIG.tile;
 
-const GROUND_COLORS: Record<number, string> = {
-  [Tile.Grass]: '#3c5c42',
-  [Tile.Road]: '#54544f',
-  [Tile.Tree]: '#31492f',
-  [Tile.Water]: '#2d5876',
-  [Tile.Floor]: '#6b5c4a',
-  [Tile.Wall]: '#8a7a66',
-};
+/** Radians of camera yaw per pixel of right-drag. */
+const ORBIT_SENSITIVITY = 0.0042;
 
 const RESOURCE_COLORS: Record<ResourceId, string> = {
   food: '#8fd06f',
@@ -30,6 +31,14 @@ interface Tracked<T> {
   last: Vec;
 }
 
+/**
+ * Draws the world. Owns the sky, the terrain, the planting, the buildings and
+ * the props; the simulation knows about none of it.
+ *
+ * The one contract with the landscape: every entity's `y` comes from
+ * `terrain.heightAt`. Positions in x and z are still whatever the flat
+ * simulation says they are.
+ */
 export class SceneRenderer {
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
@@ -39,44 +48,81 @@ export class SceneRenderer {
   private ambient: THREE.HemisphereLight;
   private lamp: THREE.PointLight;
   private beacon: THREE.PointLight;
-  private fog: THREE.Fog;
+  private interior: THREE.PointLight;
+  private fog: THREE.FogExp2;
+  private sky = new Sky();
 
   private worldGroup = new THREE.Group();
-  private fencePosts: THREE.Mesh[] = [];
-  private fenceRail: THREE.Mesh | null = null;
+  private terrain: Terrain | null = null;
+  private flora: Flora | null = null;
+  private village: Village | null = null;
+  private compound: Compound | null = null;
+  private props: Props | null = null;
+
   private containerMeshes = new Map<number, THREE.Mesh>();
+  private crateGeometry = new Map<ResourceId, THREE.BufferGeometry>();
+  private crateMaterial = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.85,
+    metalness: 0,
+  });
+  private searchedMaterial = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    color: '#5a564e',
+    roughness: 1,
+    metalness: 0,
+  });
+
   private avatars = new Map<number, Tracked<Avatar>>();
   private threats = new Map<number, Tracked<ThreatModel>>();
   private player: Tracked<Avatar> | null = null;
 
   private builtFor: GameState | null = null;
   private zoom = 1;
+  /** Camera yaw, driven by right-drag. Read by `main.ts` to steer movement. */
+  private yaw = 0;
+  /** Where the yaw is easing to after a reset, or null while free. */
+  private yawGoal: number | null = null;
+  private skySample: SkySample = sampleSky(0.35, 0);
+  private sunDir = new THREE.Vector3(0, 1, 0);
+  /** Wall clock, not game time: wind should not speed up at ×16. */
+  private startedAt = performance.now();
+  private lastFrame = performance.now();
 
   constructor(private canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = true;
+    // PCFSoftShadowMap is deprecated in this version of three and silently
+    // falls back to this anyway. Softness comes from the map size and the tight
+    // shadow camera instead.
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    // Untone-mapped Lambert was why noon looked like plastic. This is the
+    // cheapest single improvement in the whole renderer.
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1;
 
-    this.camera = new THREE.PerspectiveCamera(50, 1, 0.5, 200);
+    this.camera = new THREE.PerspectiveCamera(50, 1, 0.5, 400);
 
-    this.fog = new THREE.Fog('#0b1220', 20, 55);
+    this.fog = new THREE.FogExp2('#a9cbe8', 0.014);
     this.scene.fog = this.fog;
-    this.scene.background = new THREE.Color('#0b1220');
+    this.scene.add(this.sky.mesh);
 
     this.ambient = new THREE.HemisphereLight('#cfe3ff', '#2d3a2c', 0.9);
     this.scene.add(this.ambient);
 
-    this.sun = new THREE.DirectionalLight('#fff2d6', 1.5);
+    this.sun = new THREE.DirectionalLight('#fff2d6', 1.8);
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(1024, 1024);
+    this.sun.shadow.mapSize.set(2048, 2048);
+    this.sun.shadow.bias = -0.0006;
+    this.sun.shadow.normalBias = 0.03;
     const cam = this.sun.shadow.camera;
-    cam.left = -16;
-    cam.right = 16;
-    cam.top = 16;
-    cam.bottom = -16;
+    cam.left = -15;
+    cam.right = 15;
+    cam.top = 15;
+    cam.bottom = -15;
     cam.near = 1;
-    cam.far = 60;
+    cam.far = 80;
     this.scene.add(this.sun, this.sun.target);
 
     this.lamp = new THREE.PointLight('#ffd9a0', 0, 9, 2);
@@ -84,6 +130,9 @@ export class SceneRenderer {
 
     this.beacon = new THREE.PointLight('#9fd4ff', 0, 16, 2);
     this.scene.add(this.beacon);
+
+    this.interior = new THREE.PointLight('#ffdcae', 0, 7, 2);
+    this.scene.add(this.interior);
 
     this.scene.add(this.worldGroup);
 
@@ -97,6 +146,49 @@ export class SceneRenderer {
       },
       { passive: false },
     );
+    this.bindOrbit(canvas);
+  }
+
+  /** Hold the right mouse button and drag to swing the camera around. */
+  private bindOrbit(canvas: HTMLCanvasElement): void {
+    let dragging = false;
+    let lastX = 0;
+
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    canvas.addEventListener('pointerdown', (e) => {
+      if (e.button !== 2) return;
+      e.preventDefault();
+      dragging = true;
+      lastX = e.clientX;
+      this.yawGoal = null;
+      canvas.setPointerCapture(e.pointerId);
+    });
+    canvas.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      this.yaw += (e.clientX - lastX) * ORBIT_SENSITIVITY;
+      lastX = e.clientX;
+    });
+    const stop = (e: PointerEvent): void => {
+      if (!dragging) return;
+      dragging = false;
+      if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
+    };
+    canvas.addEventListener('pointerup', stop);
+    canvas.addEventListener('pointercancel', stop);
+  }
+
+  /** Where the camera is looking, so movement can be made screen-relative. */
+  get viewYaw(): number {
+    return this.yaw;
+  }
+
+  /**
+   * Swings the view back to north. Eases rather than snapping, and picks the
+   * nearest whole turn, so a camera spun three times round comes back the short
+   * way instead of unwinding all of it.
+   */
+  resetView(): void {
+    this.yawGoal = Math.round(this.yaw / (Math.PI * 2)) * Math.PI * 2;
   }
 
   resize(): void {
@@ -110,13 +202,30 @@ export class SceneRenderer {
   draw(state: GameState): void {
     if (this.builtFor !== state) this.buildWorld(state);
 
+    const now = performance.now();
+    const dt = Math.min((now - this.lastFrame) / 1000, 0.1);
+    this.lastFrame = now;
+    const elapsed = (now - this.startedAt) / 1000;
+
+    this.updateLighting(state);
     this.syncPlayer(state);
     this.syncSurvivors(state);
     this.syncThreats(state);
     this.syncContainers(state);
-    this.syncBase(state);
-    this.updateLighting(state);
-    this.updateCamera(state);
+
+    this.flora?.update(elapsed);
+    this.terrain?.tick(elapsed);
+    this.props?.update(this.skySample.darkness);
+    this.compound?.update(
+      state.base.wallLevel,
+      state.base.wallHp,
+      state.base.wallMaxHp,
+      this.skySample.darkness,
+    );
+    this.village?.update(state.player.pos.x / U, state.player.pos.y / U, dt);
+    this.updateInteriorLight(dt);
+    this.updateCamera(state, dt);
+    this.sky.update(this.skySample, this.sunDir, elapsed);
 
     this.renderer.render(this.scene, this.camera);
   }
@@ -126,44 +235,111 @@ export class SceneRenderer {
   private buildWorld(state: GameState): void {
     this.clearWorld();
 
-    // A big dull plane under everything so the world edge fades into haze
-    // instead of showing sky through the floor.
+    const palette = paletteFor(state.setup.locationId);
+    const baseX = state.base.pos.x / U;
+    const baseZ = state.base.pos.y / U;
+
+    const terrain = new Terrain({
+      tiles: state.tiles,
+      buildings: state.buildings,
+      baseX,
+      baseZ,
+      seed: state.setup.seed,
+      palette,
+    });
+    this.terrain = terrain;
+    this.worldGroup.add(terrain.mesh);
+    if (terrain.water) this.worldGroup.add(terrain.water);
+
+    this.flora = buildFlora({
+      tiles: state.tiles,
+      seed: state.setup.seed,
+      palette,
+      terrain,
+      baseX,
+      baseZ,
+    });
+    this.worldGroup.add(this.flora.group);
+
+    this.village = buildVillage({
+      buildings: state.buildings,
+      containers: state.containers,
+      seed: state.setup.seed,
+      palette,
+      terrain,
+    });
+    this.worldGroup.add(this.village.group);
+
+    this.compound = buildCompound({
+      baseX,
+      baseZ,
+      tiles: state.tiles,
+      seed: state.setup.seed,
+      palette,
+      terrain,
+    });
+    this.worldGroup.add(this.compound.group);
+
+    this.props = buildProps({
+      tiles: state.tiles,
+      seed: state.setup.seed,
+      palette,
+      terrain,
+      baseX,
+      baseZ,
+    });
+    this.worldGroup.add(this.props.group);
+
+    // Loot crates, one geometry per resource so the band colour reads at range.
+    for (const kind of ['food', 'scrap', 'meds'] as ResourceId[]) {
+      this.crateGeometry.set(kind, buildCrate(RESOURCE_COLORS[kind]));
+    }
+
+    // Distant ground so the map edge fades into haze rather than showing sky.
     const backdrop = new THREE.Mesh(
-      new THREE.PlaneGeometry(400, 400),
-      new THREE.MeshLambertMaterial({ color: '#22322a' }),
+      new THREE.PlaneGeometry(600, 600),
+      new THREE.MeshStandardMaterial({ color: shade(palette.ground.grassA, -0.18), roughness: 1 }),
     );
     backdrop.rotation.x = -Math.PI / 2;
-    backdrop.position.set(CONFIG.mapW / 2, -0.08, CONFIG.mapH / 2);
+    backdrop.position.set(CONFIG.mapW / 2, -2.6, CONFIG.mapH / 2);
     this.worldGroup.add(backdrop);
-
-    this.worldGroup.add(this.buildGround(state));
-    const walls = this.buildWalls(state);
-    if (walls) this.worldGroup.add(walls);
-    for (const tree of this.buildTrees(state)) this.worldGroup.add(tree);
-    this.buildFence(state);
 
     this.builtFor = state;
   }
 
   private clearWorld(): void {
+    this.flora?.dispose();
+    this.village?.dispose();
+    this.compound?.dispose();
+    this.props?.dispose();
+    this.terrain?.dispose();
+    this.flora = null;
+    this.village = null;
+    this.compound = null;
+    this.props = null;
+    this.terrain = null;
+
+    for (const geo of this.crateGeometry.values()) geo.dispose();
+    this.crateGeometry.clear();
+
     for (const child of [...this.worldGroup.children]) {
       this.worldGroup.remove(child);
       child.traverse((obj) => {
-        if (obj instanceof THREE.Mesh) {
-          obj.geometry.dispose();
-          const m = obj.material;
-          if (Array.isArray(m)) m.forEach((mm) => mm.dispose());
-          else m.dispose();
-        }
+        if (!(obj instanceof THREE.Mesh)) return;
+        obj.geometry.dispose();
+        const m = obj.material;
+        if (Array.isArray(m)) m.forEach((mm) => mm.dispose());
+        else if (m !== this.crateMaterial && m !== this.searchedMaterial) m.dispose();
       });
     }
-    for (const t of this.avatars.values()) disposeAvatar(t.model);
+    for (const t of this.avatars.values()) {
+      this.scene.remove(t.model.root);
+      disposeAvatar(t.model);
+    }
     this.avatars.clear();
     for (const t of this.threats.values()) this.scene.remove(t.model.root);
     this.threats.clear();
     this.containerMeshes.clear();
-    this.fencePosts = [];
-    this.fenceRail = null;
     if (this.player) {
       this.scene.remove(this.player.model.root);
       disposeAvatar(this.player.model);
@@ -171,134 +347,11 @@ export class SceneRenderer {
     }
   }
 
-  /** The tile map is painted once into a texture rather than meshed per tile. */
-  private buildGround(state: GameState): THREE.Mesh {
-    const px = 16;
-    const canvas = document.createElement('canvas');
-    canvas.width = CONFIG.mapW * px;
-    canvas.height = CONFIG.mapH * px;
-    const ctx = canvas.getContext('2d')!;
-    for (let ty = 0; ty < CONFIG.mapH; ty++) {
-      for (let tx = 0; tx < CONFIG.mapW; tx++) {
-        const v = state.tiles[ty * CONFIG.mapW + tx]!;
-        ctx.fillStyle = GROUND_COLORS[v] ?? '#000';
-        ctx.fillRect(tx * px, ty * px, px, px);
-        if (v === Tile.Grass && (tx * 7 + ty * 13) % 11 === 0) {
-          ctx.fillStyle = 'rgba(255,255,255,0.05)';
-          ctx.fillRect(tx * px, ty * px, px, px);
-        }
-      }
-    }
-    const texture = new THREE.CanvasTexture(canvas);
-    texture.magFilter = THREE.NearestFilter;
-    texture.minFilter = THREE.LinearMipmapLinearFilter;
-    texture.colorSpace = THREE.SRGBColorSpace;
-
-    const mesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(CONFIG.mapW, CONFIG.mapH),
-      new THREE.MeshLambertMaterial({ map: texture }),
-    );
-    mesh.rotation.x = -Math.PI / 2;
-    mesh.position.set(CONFIG.mapW / 2, 0, CONFIG.mapH / 2);
-    mesh.receiveShadow = true;
-    return mesh;
-  }
-
-  private buildWalls(state: GameState): THREE.InstancedMesh | null {
-    const cells: number[] = [];
-    for (let i = 0; i < state.tiles.length; i++) {
-      if (state.tiles[i] === Tile.Wall) cells.push(i);
-    }
-    if (cells.length === 0) return null;
-
-    const mesh = new THREE.InstancedMesh(
-      new THREE.BoxGeometry(1, 1.6, 1),
-      new THREE.MeshLambertMaterial({ color: '#a08e77' }),
-      cells.length,
-    );
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    const m = new THREE.Matrix4();
-    cells.forEach((index, i) => {
-      const tx = index % CONFIG.mapW;
-      const ty = Math.floor(index / CONFIG.mapW);
-      m.makeTranslation(tx + 0.5, 0.8, ty + 0.5);
-      mesh.setMatrixAt(i, m);
-    });
-    mesh.instanceMatrix.needsUpdate = true;
-    return mesh;
-  }
-
-  private buildTrees(state: GameState): THREE.InstancedMesh[] {
-    const cells: number[] = [];
-    for (let i = 0; i < state.tiles.length; i++) {
-      if (state.tiles[i] === Tile.Tree) cells.push(i);
-    }
-    if (cells.length === 0) return [];
-
-    const trunks = new THREE.InstancedMesh(
-      new THREE.CylinderGeometry(0.11, 0.15, 1, 6),
-      new THREE.MeshLambertMaterial({ color: '#5b4229' }),
-      cells.length,
-    );
-    const crowns = new THREE.InstancedMesh(
-      new THREE.ConeGeometry(0.55, 1.5, 7),
-      new THREE.MeshLambertMaterial({ color: '#3f7a41' }),
-      cells.length,
-    );
-    trunks.castShadow = true;
-    crowns.castShadow = true;
-
-    const m = new THREE.Matrix4();
-    cells.forEach((index, i) => {
-      const tx = (index % CONFIG.mapW) + 0.5;
-      const ty = Math.floor(index / CONFIG.mapW) + 0.5;
-      // Deterministic per-tile jitter so the woods do not look stamped.
-      const jitter = ((index * 2654435761) % 1000) / 1000;
-      const scale = 0.85 + jitter * 0.4;
-      m.makeTranslation(tx, 0.5 * scale, ty);
-      m.scale(new THREE.Vector3(1, scale, 1));
-      trunks.setMatrixAt(i, m);
-      m.makeTranslation(tx, (1 + 0.75) * scale, ty);
-      m.scale(new THREE.Vector3(scale, scale, scale));
-      crowns.setMatrixAt(i, m);
-    });
-    trunks.instanceMatrix.needsUpdate = true;
-    crowns.instanceMatrix.needsUpdate = true;
-    return [trunks, crowns];
-  }
-
-  /** The abstract perimeter, drawn as a ring of posts you can see fall. */
-  private buildFence(state: GameState): void {
-    const radius = CONFIG.base.radiusTiles;
-    const count = 34;
-    const bx = state.base.pos.x / U;
-    const bz = state.base.pos.y / U;
-
-    for (let i = 0; i < count; i++) {
-      const angle = (i / count) * Math.PI * 2;
-      const post = new THREE.Mesh(
-        new THREE.BoxGeometry(0.26, 1, 0.26),
-        new THREE.MeshLambertMaterial({ color: '#8fd06f' }),
-      );
-      post.position.set(bx + Math.cos(angle) * radius, 0.5, bz + Math.sin(angle) * radius);
-      post.rotation.y = -angle;
-      post.castShadow = true;
-      this.fencePosts.push(post);
-      this.worldGroup.add(post);
-    }
-
-    // A rail tying the posts together so the perimeter reads as one wall.
-    this.fenceRail = new THREE.Mesh(
-      new THREE.TorusGeometry(radius, 0.06, 5, 48),
-      new THREE.MeshLambertMaterial({ color: '#8fd06f' }),
-    );
-    this.fenceRail.rotation.x = Math.PI / 2;
-    this.fenceRail.position.set(bx, 0.75, bz);
-    this.worldGroup.add(this.fenceRail);
-  }
-
   // ---------------------------------------------------------------- dynamic
+
+  private groundAt(pos: Vec): number {
+    return this.terrain?.heightAt(pos.x / U, pos.y / U) ?? 0;
+  }
 
   private syncPlayer(state: GameState): void {
     if (!this.player) {
@@ -308,7 +361,11 @@ export class SceneRenderer {
     }
     const t = this.player;
     const step = this.advance(t, state.player.pos);
-    t.model.root.position.set(state.player.pos.x / U, 0, state.player.pos.y / U);
+    t.model.root.position.set(
+      state.player.pos.x / U,
+      this.groundAt(state.player.pos),
+      state.player.pos.y / U,
+    );
     t.model.root.rotation.y = Math.atan2(state.player.facing.x, state.player.facing.y);
     animateAvatar(t.model, t.phase, step.moving);
   }
@@ -325,7 +382,7 @@ export class SceneRenderer {
         this.avatars.set(s.id, tracked);
       }
       const step = this.advance(tracked, s.pos);
-      tracked.model.root.position.set(s.pos.x / U, 0, s.pos.y / U);
+      tracked.model.root.position.set(s.pos.x / U, this.groundAt(s.pos), s.pos.y / U);
       if (step.moving) tracked.model.root.rotation.y = Math.atan2(step.dx, step.dy);
       animateAvatar(tracked.model, tracked.phase, step.moving);
     }
@@ -349,8 +406,7 @@ export class SceneRenderer {
         this.threats.set(th.id, tracked);
       }
       const step = this.advance(tracked, th.pos);
-      const y = tracked.model.root.position.y;
-      tracked.model.root.position.set(th.pos.x / U, y, th.pos.y / U);
+      tracked.model.root.position.set(th.pos.x / U, this.groundAt(th.pos), th.pos.y / U);
       if (step.moving) tracked.model.root.rotation.y = Math.atan2(step.dx, step.dy);
       tracked.model.update(tracked.phase, step.moving);
       tracked.model.setHurt(th.hurtTimer > 0);
@@ -366,12 +422,13 @@ export class SceneRenderer {
     for (const c of state.containers) {
       let mesh = this.containerMeshes.get(c.id);
       if (!mesh) {
-        mesh = new THREE.Mesh(
-          new THREE.BoxGeometry(0.5, 0.42, 0.5),
-          new THREE.MeshLambertMaterial({ color: RESOURCE_COLORS[c.kind] }),
-        );
-        mesh.position.set(c.pos.x / U, 0.21, c.pos.y / U);
+        const geometry = this.crateGeometry.get(c.kind);
+        if (!geometry) continue;
+        mesh = new THREE.Mesh(geometry, this.crateMaterial);
+        mesh.position.set(c.pos.x / U, this.groundAt(c.pos), c.pos.y / U);
+        mesh.rotation.y = (c.id * 2.399) % Math.PI;
         mesh.castShadow = true;
+        mesh.receiveShadow = true;
         this.containerMeshes.set(c.id, mesh);
         this.worldGroup.add(mesh);
       }
@@ -380,38 +437,11 @@ export class SceneRenderer {
   }
 
   private applySearched(mesh: THREE.Mesh, c: Container): void {
-    const material = mesh.material as THREE.MeshLambertMaterial;
-    const wanted = c.searched ? '#4b4b46' : RESOURCE_COLORS[c.kind];
-    if (material.color.getHexString() !== wanted.slice(1)) material.color.set(wanted);
-    mesh.scale.y = c.searched ? 0.45 : 1;
-    mesh.position.y = c.searched ? 0.095 : 0.21;
-  }
-
-  private syncBase(state: GameState): void {
-    const pct = state.base.wallHp / state.base.wallMaxHp;
-    const breached = state.base.wallHp <= 0;
-    const height = 0.85 + state.base.wallLevel * 0.25;
-    const color = breached ? '#7a3b48' : pct > 0.5 ? '#8fd06f' : '#e8c15a';
-
-    if (this.fenceRail) {
-      this.fenceRail.visible = !breached;
-      this.fenceRail.position.y = height * 0.8;
-      (this.fenceRail.material as THREE.MeshLambertMaterial).color.set(color);
-    }
-
-    this.fencePosts.forEach((post, i) => {
-      post.scale.y = height;
-      post.position.y = (height * 1) / 2;
-      (post.material as THREE.MeshLambertMaterial).color.set(color);
-      if (breached) {
-        // Knock every third post flat so a breach reads at a glance.
-        const fallen = i % 3 === 0;
-        post.rotation.z = fallen ? Math.PI / 2 : 0;
-        post.position.y = fallen ? 0.1 : (height * 1) / 2;
-      } else {
-        post.rotation.z = 0;
-      }
-    });
+    const wanted = c.searched ? this.searchedMaterial : this.crateMaterial;
+    if (mesh.material !== wanted) mesh.material = wanted;
+    // A looted crate is tipped over and emptied.
+    mesh.scale.y = c.searched ? 0.55 : 1;
+    mesh.rotation.z = c.searched ? 0.22 : 0;
   }
 
   // ---------------------------------------------------------------- camera & light
@@ -427,49 +457,107 @@ export class SceneRenderer {
     return { moving, dx, dy };
   }
 
-  private updateCamera(state: GameState): void {
+  private updateCamera(state: GameState, dt: number): void {
     const px = state.player.pos.x / U;
     const pz = state.player.pos.y / U;
+    const ground = this.groundAt(state.player.pos);
     const z = this.zoom;
-    this.camera.position.set(px, 13 * z, pz + 10 * z);
-    this.camera.lookAt(px, 0.9, pz - 1.2);
+
+    // Playing framing is unchanged at normal zoom. Past that the camera pulls
+    // back faster than it rises, dropping the pitch until the horizon and the
+    // sky come into frame — zooming out becomes surveying the landscape rather
+    // than just seeing more floor. Characters can hide behind a roof up there,
+    // which is why it only happens when you deliberately zoom all the way out.
+    // Eased per second, not per frame: a fixed fraction per frame makes the
+    // swing-back snap on a fast machine and crawl on a slow one.
+    if (this.yawGoal !== null) {
+      this.yaw += (this.yawGoal - this.yaw) * Math.min(1, dt * 9);
+      if (Math.abs(this.yawGoal - this.yaw) < 0.002) {
+        this.yaw = this.yawGoal;
+        this.yawGoal = null;
+      }
+    }
+
+    const survey = clamp((z - 1.3) / 0.9, 0, 1);
+    const height = (13 - 6.6 * survey) * z;
+    const back = (10 + 9 * survey) * z;
+
+    // Yaw 0 puts the camera on +Z, which is exactly where it used to be fixed.
+    const sin = Math.sin(this.yaw);
+    const cos = Math.cos(this.yaw);
+    this.camera.position.set(px + sin * back, ground + height, pz + cos * back);
+    this.camera.lookAt(px - sin * 1.2, ground + 0.9 + survey * 2.6, pz - cos * 1.2);
+    this.sky.follow(this.camera.position.x, this.camera.position.y, this.camera.position.z);
+  }
+
+  private updateInteriorLight(dt: number): void {
+    const target = this.village?.revealed ?? null;
+    if (target) {
+      this.interior.position.copy(target);
+      this.interior.intensity += (6 - this.interior.intensity) * Math.min(1, dt * 9);
+    } else {
+      this.interior.intensity += (0 - this.interior.intensity) * Math.min(1, dt * 12);
+    }
   }
 
   private updateLighting(state: GameState): void {
-    const darkness = this.darknessFor(state);
+    const t = state.phase === 'prep' ? 0.35 : state.dayProgress;
+    // The world sours as the nights stack up.
+    const ash = clamp((state.nightsSurvived - 2) / 7, 0, 0.7);
+    const sample = sampleSky(t, ash, this.skySample);
+    const darkness = sample.darkness;
+
     const px = state.player.pos.x / U;
     const pz = state.player.pos.y / U;
+    const ground = this.groundAt(state.player.pos);
 
-    // Sun arcs across the sky and reddens at dusk.
-    const t = state.phase === 'prep' ? 0.35 : state.dayProgress;
-    const sunAngle = Math.PI * clamp(t / NIGHT_START, 0, 1);
-    this.sun.position.set(px + Math.cos(sunAngle) * 18, 6 + Math.sin(sunAngle) * 18, pz - 8);
-    this.sun.target.position.set(px, 0, pz);
-    // A little moonlight always remains, or the night is unplayable.
-    this.sun.intensity = 1.7 * (1 - darkness) + darkness * 0.4;
-    this.sun.color.set(darkness > 0.6 ? '#93b4e8' : darkness > 0.3 ? '#ffb27a' : '#fff2d6');
+    // The sun goes all the way round, so at night it is genuinely below the
+    // horizon and the sky shader can put the moon opposite it.
+    const angle =
+      t < NIGHT_START
+        ? Math.PI * (t / NIGHT_START)
+        : Math.PI + Math.PI * ((t - NIGHT_START) / (1 - NIGHT_START));
+    this.sunDir.set(Math.cos(angle), Math.sin(angle), -0.35).normalize();
 
-    this.ambient.intensity = 0.95 - darkness * 0.62;
-    this.ambient.groundColor.set(darkness > 0.5 ? '#161c26' : '#2d3a2c');
+    this.sun.position.set(px + this.sunDir.x * 30, ground + this.sunDir.y * 30 + 4, pz + this.sunDir.z * 30);
+    this.sun.target.position.set(px, ground, pz);
+    this.sun.color.copy(sample.sun);
+    this.sun.intensity = sample.sunIntensity;
 
-    const sky = new THREE.Color('#8fc0e8').lerp(new THREE.Color('#070b16'), darkness);
-    this.scene.background = sky;
-    this.fog.color.copy(sky);
-    this.fog.near = 16 - darkness * 10;
-    this.fog.far = 46 - darkness * 27;
+    this.ambient.color.copy(sample.hemiSky);
+    this.ambient.groundColor.copy(sample.hemiGround);
+    this.ambient.intensity = sample.hemiIntensity;
 
-    this.lamp.position.set(px, 1.8, pz);
+    this.renderer.toneMappingExposure = sample.exposure;
+
+    // Fog takes the horizon's hue but not its saturation: dusk's orange at full
+    // strength turns the whole map into one brown wash.
+    this.fog.color.copy(sample.horizon);
+    const hsl = { h: 0, s: 0, l: 0 };
+    this.fog.color.getHSL(hsl);
+    this.fog.color.setHSL(hsl.h, hsl.s * 0.55, hsl.l);
+    this.fog.density = 0.008 + darkness * 0.03;
+
+    this.lamp.position.set(px, ground + 1.8, pz);
     this.lamp.intensity = darkness * 26;
 
-    this.beacon.position.set(state.base.pos.x / U, 2.4, state.base.pos.y / U);
+    const base = state.base.pos;
+    this.beacon.position.set(base.x / U, this.groundAt(base) + 2.4, base.y / U);
     this.beacon.intensity = darkness * 16;
   }
+}
 
-  private darknessFor(state: GameState): number {
-    if (state.phase === 'prep') return 0.06;
-    const d = state.dayProgress;
-    if (d < NIGHT_START) return 0.06 + clamp((d / NIGHT_START) * 0.18, 0, 0.18);
-    const into = (d - NIGHT_START) / (1 - NIGHT_START);
-    return clamp(0.3 + Math.sin(Math.PI * into) * 0.52, 0, 0.82);
-  }
+/** A slatted crate with a coloured band, so loot type reads from the camera. */
+function buildCrate(color: string): THREE.BufferGeometry {
+  const wood = '#8a6b45';
+  return mergeParts([
+    box(0.56, 0.44, 0.56, wood, 0, 0.22, 0),
+    box(0.6, 0.07, 0.6, shade(wood, 0.16), 0, 0.12, 0),
+    box(0.6, 0.07, 0.6, shade(wood, 0.16), 0, 0.35, 0),
+    box(0.58, 0.06, 0.58, color, 0, 0.45, 0),
+    box(0.1, 0.46, 0.1, shade(wood, -0.2), 0.27, 0.22, 0.27),
+    box(0.1, 0.46, 0.1, shade(wood, -0.2), -0.27, 0.22, 0.27),
+    box(0.1, 0.46, 0.1, shade(wood, -0.2), 0.27, 0.22, -0.27),
+    box(0.1, 0.46, 0.1, shade(wood, -0.2), -0.27, 0.22, -0.27),
+  ]);
 }

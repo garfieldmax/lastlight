@@ -67,7 +67,7 @@ export function mountMenu(root: HTMLElement, onNext: (choice: RunChoice) => void
           <kbd>Space</kbd> attack &nbsp; <kbd>R</kbd> reinforce walls &nbsp;
           <kbd>H</kbd> use meds<br />
           <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> reassign a survivor to forager / builder / guard (inside the base)<br />
-          <kbd>T</kbd> fast-forward ×1 → ×4 → ×16 &nbsp; <kbd>P</kbd> pause &nbsp; scroll wheel zooms
+          <kbd>T</kbd> fast-forward ×1 → ×4 → ×16 &nbsp; <kbd>P</kbd> pause &nbsp; scroll to zoom &nbsp; right-drag to rotate &nbsp; <kbd>C</kbd> re-centre the view
         </div>
       </div>
     `;

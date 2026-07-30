@@ -66,11 +66,15 @@ function buildZombie(color: string): ThreatModel {
 
 function buildParasite(color: string): ThreatModel {
   const root = new THREE.Group();
+  // Everything hangs off a pivot: `root.position.y` belongs to the scene now,
+  // which sets it from the terrain height under the threat.
+  const pivot = new THREE.Group();
+  root.add(pivot);
   const skin = new THREE.MeshLambertMaterial({ color });
   const bodyMesh = new THREE.Mesh(new THREE.SphereGeometry(0.34, 10, 8), skin);
   bodyMesh.scale.set(1.2, 0.7, 1.2);
   bodyMesh.position.y = 0.28;
-  root.add(bodyMesh);
+  pivot.add(bodyMesh);
 
   const spikes = new THREE.Group();
   for (let i = 0; i < 6; i++) {
@@ -81,21 +85,21 @@ function buildParasite(color: string): ThreatModel {
     spike.rotation.x = Math.sin(angle) * 0.5;
     spikes.add(spike);
   }
-  root.add(spikes);
+  pivot.add(spikes);
 
   const eye = new THREE.Mesh(
     new THREE.SphereGeometry(0.09, 8, 6),
     new THREE.MeshBasicMaterial({ color: '#ffe17a' }),
   );
   eye.position.set(0, 0.34, 0.3);
-  root.add(eye);
+  pivot.add(eye);
 
   const setHurt = tintable(root);
   return {
     root,
     update(phase, moving) {
       spikes.rotation.y = phase * 0.5;
-      root.position.y = moving ? Math.abs(Math.sin(phase * 1.4)) * 0.1 : 0;
+      pivot.position.y = moving ? Math.abs(Math.sin(phase * 1.4)) * 0.1 : 0;
     },
     setHurt,
   };

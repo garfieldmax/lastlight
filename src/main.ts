@@ -66,8 +66,11 @@ function startRun(setup: Setup): void {
   gameOverRoot.hidden = true;
   hud.show();
   renderer.resize();
-  // Debug handle: inspect or poke the live state from the console.
-  (window as unknown as { game: GameState | null }).game = state;
+  // Debug handles: inspect or poke the live state and camera from the console.
+  // `tools/shots.ts` drives both to pose the world for screenshots.
+  const debug = window as unknown as { game: GameState | null; renderer: SceneRenderer };
+  debug.game = state;
+  debug.renderer = renderer;
 }
 
 function endRun(current: GameState): void {
@@ -92,7 +95,12 @@ function frame(now: number): void {
 
   if (state) {
     if (input.wasPressed('KeyP')) paused = !paused;
+    if (input.wasPressed('KeyC')) renderer.resetView();
     if (input.wasPressed('KeyT')) timeScale = timeScale === 1 ? 4 : timeScale === 4 ? 16 : 1;
+
+    // Movement is screen-relative, so the camera tells the input which way is
+    // "forward" before the player system reads a direction from it.
+    input.viewYaw = renderer.viewYaw;
 
     // Read the phase into a local so narrowing does not hide the update below.
     const phaseBefore = state.phase;

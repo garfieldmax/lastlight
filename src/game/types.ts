@@ -22,12 +22,26 @@ export type Resources = Record<ResourceId, number>;
 
 export type JobId = 'forager' | 'builder' | 'guard';
 
+/** A doorway plus the direction that leads out of the building. */
+export interface Doorway {
+  x: number;
+  y: number;
+  dx: number;
+  dy: number;
+}
+
 export interface Building {
   x: number;
   y: number;
   w: number;
   h: number;
   isBase: boolean;
+  /**
+   * Where the generator punched the door. Gameplay does not use it — the tile
+   * is simply walkable — but the renderer needs it to put an actual door there
+   * instead of guessing a wall to leave out.
+   */
+  door: Doorway;
 }
 
 export interface Container {

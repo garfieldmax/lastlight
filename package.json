@@ -8,10 +8,16 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "smoke": "tsx tools/smoke.ts",
+    "shots": "tsx tools/shots.ts",
+    "check": "npm run typecheck && npm run smoke && npm run shots"
   },
   "devDependencies": {
+    "@types/node": "^26.1.2",
     "@types/three": "^0.185.1",
+    "puppeteer-core": "^25.4.0",
+    "tsx": "^4.23.1",
     "typescript": "^5.6.3",
     "vite": "^5.4.10"
   },
