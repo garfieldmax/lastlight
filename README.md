@@ -3,7 +3,8 @@
 Prototype for a survival game. Ten minutes of quiet, then the apocalypse starts
 and you keep a base of survivors alive.
 
-Browser game, TypeScript + canvas, no engine and no runtime dependencies.
+Browser game, 3D, TypeScript + Three.js. Blocky low-poly look; everything is
+built from boxes in code, so there are no art assets to manage yet.
 
 ## Run it
 
@@ -29,6 +30,20 @@ Then open http://localhost:5180.
 | `1` `2` `3` | Reassign one survivor to forager / builder / guard, inside the base |
 | `T` | Fast-forward ×1 → ×4 → ×16 |
 | `P` | Pause |
+| Scroll wheel | Zoom the camera in and out |
+
+## Character creator
+
+Before a run you build your character on a turntable: body type (which is also
+your stats), skin, hair style and colour, eye colour, top, bottoms, an extra
+(cap, glasses, headband, backpack, scarf) with its own colour, plus height and
+build sliders and a name. Drag the preview to spin them, "Walk" makes them walk
+on the spot, "Surprise me" rolls a random look.
+
+The preview and the in-game character are built by the same function
+(`src/render/avatar.ts`), so what you make is exactly what you play. Rescued
+survivors get randomised looks from the same system, which is why the base fills
+up with visibly different people.
 
 ## The loop
 
@@ -62,8 +77,13 @@ src/
   core/        rng, input, math helpers
   game/        state, config (every tunable number), world generation
     systems/   player, survivors, threats, base — one file per system
-  render/      canvas renderer
-  ui/          menu and HUD (plain DOM over the canvas)
+  render/      appearance + avatar (the box model), threat models,
+               preview turntable, scene (the Three.js world)
+  ui/          menu, character creator, HUD — plain DOM over the canvas
 ```
+
+Game logic stays 2D: positions are `x`/`y` in pixels and collision is done
+against the tile grid. The renderer maps that onto the scene (`x, 0, y` in tile
+units). That is why going 3D did not touch a single system file.
 
 `src/game/config.ts` holds all the balance numbers in one object. Start there.

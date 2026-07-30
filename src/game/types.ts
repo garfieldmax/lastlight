@@ -1,6 +1,7 @@
 import type { LocationId } from '../content/locations';
 import type { ModeId, Species, ThreatKind } from '../content/modes';
 import type { Vec } from '../core/math';
+import type { Appearance } from '../render/appearance';
 
 export const Tile = {
   Grass: 0,
@@ -40,6 +41,7 @@ export interface Container {
 export interface Survivor {
   id: number;
   name: string;
+  appearance: Appearance;
   pos: Vec;
   hp: number;
   /** `waiting` = still out in the world, `following` = escorted, `home` = in the base. */
@@ -84,6 +86,7 @@ export interface Setup {
   locationId: LocationId;
   threatId: string;
   seed: number;
+  appearance: Appearance;
 }
 
 export interface LogEntry {

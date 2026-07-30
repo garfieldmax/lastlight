@@ -31,14 +31,46 @@ builders repair the wall (costs scrap), guards shoot anything at the perimeter.
 Three jobs is enough to make the assignment a real choice; more would be noise
 until the loop is proven.
 
+## Why 3D was cheap here
+
+The simulation never knew it was being drawn. Positions are pixels on a 2D tile
+grid; the renderer divides by the tile size and treats game `y` as scene `z`.
+Swapping the canvas renderer for a Three.js scene changed only `src/render/` and
+`src/main.ts` — no system file moved. Keep it that way: **systems must not import
+anything from `render/`** except the appearance type.
+
+One exception, and it is deliberate: `Appearance` lives in `src/render/` and is
+stored on `Setup` and `Survivor`. Appearance is save data, not rendering state,
+so if it ever grows teeth (traits tied to looks) it should move to `content/`.
+
+## Character creator
+
+The creator is the feature the game is actually for, so it gets more surface than
+the rest of the prototype: body type, skin, hair style and colour, eyes, top,
+bottoms, extras with their own colour, height and build, name, turntable, walk
+toggle, randomiser.
+
+`buildAvatar` in `src/render/avatar.ts` is the single source of truth — the
+preview and the in-world character call it with the same data. Never fork it for
+the preview, or the preview starts lying.
+
+Room to grow it without touching gameplay: more hair styles and extras (both are
+just entries in a list plus a few boxes), patterned tops, face options, and
+saving favourite characters to `localStorage`.
+
 ## Known rough edges
 
 - No pathfinding (above).
 - Threats spawn at map edges and beeline; there is no sense of a front.
 - Nothing to spend medicine on except healing yourself.
-- No sound, no sprites, no animation — everything is a coloured shape.
+- Animation is one walk cycle and a bob. No attack swing, no death, no idle.
+- Buildings have no roofs (so you can see inside from the camera angle) and no
+  interior clutter.
+- Camera is fixed-angle and only zooms; it cannot be rotated.
 - Survivors have no personality: no names on screen, no traits, no morale.
 - The 10-minute prep is real time; most playtests will want `T` at ×4.
+- Guards are strong: four of them wipe a five-threat wave before it does much.
+  That is a balance number (`jobs.guardDps`), not a design decision.
 
 ## Next steps, in the order they are worth doing
 
@@ -48,15 +80,18 @@ until the loop is proven.
 2. **Make nights readable.** A wave counter, direction-of-approach warning, and
    a "hold until dawn" bar. Right now you cannot tell how close you are to
    surviving the night.
-3. **Grid A\* pathfinding.** Required before the city map is worth building.
-4. **Sprites + a tileset.** The shapes are fine for testing but stop being fine
-   the moment anyone else looks at it.
-5. **Second location (city).** Reuses the generator with different constants;
-   the real work is (3) and denser building layouts.
-6. **Second mode (mammal).** The cheapest of the two remaining modes: same
+3. **More creator content.** Cheapest win in the whole project: each new hair
+   style or extra is a list entry plus a few boxes in `avatar.ts`, and no
+   gameplay is at risk. Saving favourite characters comes with it.
+4. **Grid A\* pathfinding.** Required before the city map is worth building.
+5. **Animation pass.** Attack swing, a stagger when hit, an idle sway. The rig
+   is already there — `Avatar` exposes the limb pivots.
+6. **Second location (city).** Reuses the generator with different constants;
+   the real work is (4) and denser building layouts.
+7. **Second mode (mammal).** The cheapest of the two remaining modes: same
    systems, no apocalypse, food loop only. It tests whether the mode data model
    actually holds.
-7. **Save/load.** A run is currently lost on refresh.
+8. **Save/load.** A run is currently lost on refresh.
 
 ## Deliberately deferred
 

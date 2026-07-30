@@ -1,22 +1,17 @@
 import { LOCATIONS, type LocationId } from '../content/locations';
 import { MODES, type ModeId } from '../content/modes';
 import { seedFromString } from '../core/rng';
-import type { Setup } from '../game/types';
 
-interface Selection {
+/** Everything chosen before the character creator. */
+export interface RunChoice {
   mode: ModeId;
-  speciesId: string;
   threatId: string;
   locationId: LocationId;
+  seed: number;
 }
 
-export function mountMenu(root: HTMLElement, onStart: (setup: Setup) => void): void {
-  const sel: Selection = {
-    mode: 'survival',
-    speciesId: 'human',
-    threatId: 'zombie',
-    locationId: 'village',
-  };
+export function mountMenu(root: HTMLElement, onNext: (choice: RunChoice) => void): void {
+  const sel = { mode: 'survival' as ModeId, threatId: 'zombie', locationId: 'village' as LocationId };
 
   const render = (): void => {
     const mode = MODES.find((m) => m.id === sel.mode)!;
@@ -35,20 +30,6 @@ export function mountMenu(root: HTMLElement, onStart: (setup: Setup) => void): v
               ${m.playable ? '' : '<div class="locked">LOCKED</div>'}
             </button>`,
           ).join('')}
-        </div>
-
-        <h2>Character</h2>
-        <div class="cards" data-group="species">
-          ${mode.species
-            .map(
-              (s) => `
-            <button class="card ${sel.speciesId === s.id ? 'selected' : ''}" data-id="${s.id}">
-              <strong>${s.name}</strong>
-              <small>${s.blurb}</small>
-              <small>spd ×${s.speed} · carry ×${s.carry} · dmg ×${s.might}</small>
-            </button>`,
-            )
-            .join('')}
         </div>
 
         <h2>What is coming</h2>
@@ -77,7 +58,7 @@ export function mountMenu(root: HTMLElement, onStart: (setup: Setup) => void): v
         </div>
 
         <div class="start-row">
-          <button class="primary" id="start">Begin</button>
+          <button class="primary" id="next">Next: make your character →</button>
           <input class="seed" id="seed" placeholder="seed (optional)" />
         </div>
 
@@ -86,7 +67,7 @@ export function mountMenu(root: HTMLElement, onStart: (setup: Setup) => void): v
           <kbd>Space</kbd> attack &nbsp; <kbd>R</kbd> reinforce walls &nbsp;
           <kbd>H</kbd> use meds<br />
           <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> reassign a survivor to forager / builder / guard (inside the base)<br />
-          <kbd>T</kbd> fast-forward ×1 → ×4 → ×16 &nbsp; <kbd>P</kbd> pause
+          <kbd>T</kbd> fast-forward ×1 → ×4 → ×16 &nbsp; <kbd>P</kbd> pause &nbsp; scroll wheel zooms
         </div>
       </div>
     `;
@@ -98,20 +79,17 @@ export function mountMenu(root: HTMLElement, onStart: (setup: Setup) => void): v
         if (group === 'mode') {
           const mode = MODES.find((m) => m.id === (id as ModeId))!;
           sel.mode = id as ModeId;
-          sel.speciesId = mode.species[0]?.id ?? '';
           sel.threatId = mode.threats[0]?.id ?? '';
-        } else if (group === 'species') sel.speciesId = id;
-        else if (group === 'threat') sel.threatId = id;
+        } else if (group === 'threat') sel.threatId = id;
         else if (group === 'location') sel.locationId = id as LocationId;
         render();
       });
     });
 
-    root.querySelector<HTMLButtonElement>('#start')!.addEventListener('click', () => {
+    root.querySelector<HTMLButtonElement>('#next')!.addEventListener('click', () => {
       const raw = root.querySelector<HTMLInputElement>('#seed')!.value.trim();
-      onStart({
+      onNext({
         mode: sel.mode,
-        speciesId: sel.speciesId,
         threatId: sel.threatId,
         locationId: sel.locationId,
         seed: raw ? seedFromString(raw) : Math.floor(Math.random() * 0xffffffff),

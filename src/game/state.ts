@@ -1,6 +1,7 @@
 import { getLocation } from '../content/locations';
 import { getMode } from '../content/modes';
 import { Rng } from '../core/rng';
+import { randomAppearance } from '../render/appearance';
 import { CONFIG } from './config';
 import type { GameState, LogEntry, Setup, Survivor } from './types';
 import { findOpenNear, generateWorld, tileCenter } from './world';
@@ -28,9 +29,11 @@ export function createGame(setup: Setup): GameState {
       world.tiles,
       tileCenter(b.x + Math.floor(b.w / 2), b.y + Math.floor(b.h / 2)),
     );
+    const name = rng.pick(FIRST_NAMES);
     survivors.push({
       id: nextId++,
-      name: `${rng.pick(FIRST_NAMES)}`,
+      name,
+      appearance: randomAppearance(rng, name),
       pos,
       hp: 40,
       status: 'waiting',

@@ -43,13 +43,22 @@ function followPlayer(state: GameState, s: Survivor, dt: number): void {
   );
 }
 
-/** Home survivors mill about inside the base so it looks inhabited. */
+/**
+ * Home survivors walk to a stable spot of their own inside the perimeter, so
+ * the base reads as a group of people rather than one stack of bodies.
+ */
 function driftInsideBase(state: GameState, s: Survivor, dt: number): void {
-  const baseRadius = CONFIG.base.radiusTiles * CONFIG.tile * 0.7;
-  const d = dist(s.pos, state.base.pos);
-  if (d <= baseRadius) return;
-  const dx = state.base.pos.x - s.pos.x;
-  const dy = state.base.pos.y - s.pos.y;
+  const ring = CONFIG.base.radiusTiles * CONFIG.tile * 0.55;
+  // Golden-angle spread keyed on id: deterministic and never clustered.
+  const angle = s.id * 2.39996;
+  const spot = {
+    x: state.base.pos.x + Math.cos(angle) * ring,
+    y: state.base.pos.y + Math.sin(angle) * ring,
+  };
+  const d = dist(s.pos, spot);
+  if (d <= 6) return;
+  const dx = spot.x - s.pos.x;
+  const dy = spot.y - s.pos.y;
   const len = Math.hypot(dx, dy) || 1;
   moveWithCollision(state.tiles, s.pos, (dx / len) * 90 * dt, (dy / len) * 90 * dt, SURVIVOR_RADIUS);
 }
