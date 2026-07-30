@@ -26,6 +26,18 @@ against the outside and the night was harmless.
 open village streets. It will look stupid in the city map. Grid A* is the fix and
 it is not written yet.
 
+**The map is guaranteed connected.** Trees are scattered before buildings are
+stamped, so a doorway used to be able to open straight into a trunk and seal the
+building — with the loot and any survivor inside it — off from the game.
+`connectBuildings` in `world.ts` now clears a short path out of every doorway,
+flood fills from the base, and for any door still cut off runs a 0-1 BFS (walking
+through a tree costs 1, open ground costs 0) and fells only the trees on the
+cheapest route back. Walls and water are never carved, so the fix cannot punch a
+hole through someone's house. Checked over 60 seeds with no unreachable loot.
+
+This is a generation-time guarantee, not runtime pathfinding: a route exists, but
+threats still steer greedily along it.
+
 **Jobs are the only base management.** Foragers make food (never enough alone),
 builders repair the wall (costs scrap), guards shoot anything at the perimeter.
 Three jobs is enough to make the assignment a real choice; more would be noise
@@ -85,8 +97,11 @@ flag rather than a new system.
 - Buildings have no roofs (so you can see inside from the camera angle) and no
   interior clutter.
 - Camera is fixed-angle and only zooms; it cannot be rotated.
-- Survivors have no personality: no names on screen, no traits, no morale.
-- The 10-minute prep is real time; most playtests will want `T` at ×4.
+- Survivors have no personality: no names on screen, no traits, no morale. They
+  vary by body and look, and flyers travel like flyers, but nothing else about a
+  survivor's species matters yet — a dragonling guard is no better than a fairy
+  one. That is the obvious next place to put depth.
+- The 10-minute prep is real time; most playtests will want ×4.
 - Guards are strong: four of them wipe a five-threat wave before it does much.
   That is a balance number (`jobs.guardDps`), not a design decision.
 

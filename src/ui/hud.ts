@@ -10,6 +10,16 @@ function el<T extends HTMLElement>(id: string): T {
   return node as T;
 }
 
+export interface TimeState {
+  timeScale: number;
+  paused: boolean;
+}
+
+export interface HudHandlers {
+  onSpeed(scale: number): void;
+  onTogglePause(): void;
+}
+
 export class Hud {
   private root = el('hud');
   private phaseLabel = el('phase-label');
@@ -29,8 +39,24 @@ export class Hud {
   private jobs = el('jobs');
   private log = el('log');
   private prompt = el('prompt');
+  private speedButtons = [...document.querySelectorAll<HTMLButtonElement>('[data-speed]')];
+  private pauseButton = el<HTMLButtonElement>('pause-btn');
 
   private lastLogAt = -1;
+
+  constructor(handlers: HudHandlers) {
+    // Blur after every click, or the button keeps focus and swallows Space.
+    for (const btn of this.speedButtons) {
+      btn.addEventListener('click', () => {
+        handlers.onSpeed(Number(btn.dataset.speed));
+        btn.blur();
+      });
+    }
+    this.pauseButton.addEventListener('click', () => {
+      handlers.onTogglePause();
+      this.pauseButton.blur();
+    });
+  }
 
   show(): void {
     this.root.hidden = false;
@@ -40,7 +66,13 @@ export class Hud {
     this.root.hidden = true;
   }
 
-  update(state: GameState): void {
+  update(state: GameState, time: TimeState): void {
+    for (const btn of this.speedButtons) {
+      btn.classList.toggle('active', !time.paused && Number(btn.dataset.speed) === time.timeScale);
+    }
+    this.pauseButton.classList.toggle('paused', time.paused);
+    this.pauseButton.textContent = time.paused ? '▶' : '❚❚';
+
     if (state.phase === 'prep') {
       this.phaseLabel.textContent = 'UNTIL IT BEGINS';
       this.clockValue.textContent = formatClock(state.prepRemaining);

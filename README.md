@@ -32,6 +32,9 @@ Then open http://localhost:5180.
 | `P` | Pause |
 | Scroll wheel | Zoom the camera in and out |
 
+The same speed and pause controls sit in the top bar next to the clock, so you
+do not have to remember the keys.
+
 ## Character creator
 
 Before a run you build your character on a turntable. Drag the preview to spin
@@ -63,9 +66,11 @@ everyone else has to walk around. Building walls still stop them, so you still
 have to find the door.
 
 The preview and the in-game character are built by the same function
-(`src/render/avatar.ts`), so what you make is exactly what you play. Rescued
-survivors get randomised looks from the same system, which is why the base fills
-up with visibly different people.
+(`src/render/avatar.ts`), so what you make is exactly what you play.
+
+Survivors are drawn from the same pool of bodies, so the people you rescue are a
+mix of humans, flying cats, fairies and dragonlings, each with a randomised look.
+Ones that fly follow you over trees instead of trailing round them.
 
 ## The loop
 

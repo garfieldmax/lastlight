@@ -19,15 +19,23 @@ const gameOverReason = document.getElementById('gameover-reason') as HTMLElement
 const gameOverStats = document.getElementById('gameover-stats') as HTMLElement;
 const restartBtn = document.getElementById('restart') as HTMLButtonElement;
 
-const input = new Input();
-const renderer = new SceneRenderer(canvas);
-const hud = new Hud();
-
 let state: GameState | null = null;
 let choice: RunChoice | null = null;
 let paused = false;
 let timeScale = 1;
 let lastTime = performance.now();
+
+const input = new Input();
+const renderer = new SceneRenderer(canvas);
+const hud = new Hud({
+  onSpeed: (scale) => {
+    timeScale = scale;
+    paused = false;
+  },
+  onTogglePause: () => {
+    paused = !paused;
+  },
+});
 
 const creator = mountCreator(
   creatorRoot,
@@ -94,7 +102,7 @@ function frame(now: number): void {
     }
 
     renderer.draw(state);
-    hud.update(state);
+    hud.update(state, { timeScale, paused });
   }
 
   input.endFrame();

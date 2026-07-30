@@ -42,6 +42,9 @@ export interface Survivor {
   id: number;
   name: string;
   appearance: Appearance;
+  /** Which species they are, for flavour and for how they travel. */
+  speciesId: string;
+  flies: boolean;
   pos: Vec;
   hp: number;
   /** `waiting` = still out in the world, `following` = escorted, `home` = in the base. */

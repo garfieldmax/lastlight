@@ -96,6 +96,7 @@ export function generateWorld(loc: Location, rng: Rng): WorldGen {
 
   // Buildings.
   const buildings: Building[] = [];
+  const doors: Door[] = [];
   let attempts = 0;
   while (buildings.length < loc.buildings && attempts < loc.buildings * 60) {
     attempts++;
@@ -107,7 +108,7 @@ export function generateWorld(loc: Location, rng: Rng): WorldGen {
     if (buildings.some((b) => overlaps(b, candidate, 2))) continue;
     if (touchesRoadOnly(tiles, candidate)) continue;
     buildings.push(candidate);
-    stampBuilding(tiles, candidate, rng);
+    doors.push(stampBuilding(tiles, candidate, rng));
   }
 
   // The base is whichever building sits closest to the map centre.
@@ -138,6 +139,23 @@ export function generateWorld(loc: Location, rng: Rng): WorldGen {
       }
     }
   }
+
+  // Clear the ground inside the perimeter: no trees in the yard.
+  const baseTx = Math.floor(basePos.x / CONFIG.tile);
+  const baseTy = Math.floor(basePos.y / CONFIG.tile);
+  const yard = Math.ceil(CONFIG.base.radiusTiles);
+  for (let ty = baseTy - yard; ty <= baseTy + yard; ty++) {
+    for (let tx = baseTx - yard; tx <= baseTx + yard; tx++) {
+      if (Math.hypot(tx - baseTx, ty - baseTy) > CONFIG.base.radiusTiles) continue;
+      if (tileAt(tiles, tx, ty) === Tile.Tree) setTile(tiles, tx, ty, Tile.Grass);
+    }
+  }
+
+  // Trees grow before buildings are stamped, so a door can end up facing
+  // straight into a trunk. Clear a short path out of every doorway, then make
+  // sure every building can actually be reached from the base.
+  for (const door of doors) clearDoorway(tiles, door, 3);
+  connectBuildings(tiles, doors, basePos);
 
   // Loot containers, on the floor of non-base buildings.
   const containers: Container[] = [];
@@ -200,7 +218,15 @@ function touchesRoadOnly(tiles: Uint8Array, b: Building): boolean {
   return false;
 }
 
-function stampBuilding(tiles: Uint8Array, b: Building, rng: Rng): void {
+/** A doorway plus the direction that leads out of the building. */
+interface Door {
+  x: number;
+  y: number;
+  dx: number;
+  dy: number;
+}
+
+function stampBuilding(tiles: Uint8Array, b: Building, rng: Rng): Door {
   for (let ty = b.y; ty < b.y + b.h; ty++) {
     for (let tx = b.x; tx < b.x + b.w; tx++) {
       const edge = tx === b.x || ty === b.y || tx === b.x + b.w - 1 || ty === b.y + b.h - 1;
@@ -209,10 +235,125 @@ function stampBuilding(tiles: Uint8Array, b: Building, rng: Rng): void {
   }
   // Punch a door on a random side.
   const side = rng.int(0, 4);
-  if (side === 0) setTile(tiles, b.x + rng.int(1, b.w - 1), b.y, Tile.Floor);
-  else if (side === 1) setTile(tiles, b.x + rng.int(1, b.w - 1), b.y + b.h - 1, Tile.Floor);
-  else if (side === 2) setTile(tiles, b.x, b.y + rng.int(1, b.h - 1), Tile.Floor);
-  else setTile(tiles, b.x + b.w - 1, b.y + rng.int(1, b.h - 1), Tile.Floor);
+  let door: Door;
+  if (side === 0) door = { x: b.x + rng.int(1, b.w - 1), y: b.y, dx: 0, dy: -1 };
+  else if (side === 1) door = { x: b.x + rng.int(1, b.w - 1), y: b.y + b.h - 1, dx: 0, dy: 1 };
+  else if (side === 2) door = { x: b.x, y: b.y + rng.int(1, b.h - 1), dx: -1, dy: 0 };
+  else door = { x: b.x + b.w - 1, y: b.y + rng.int(1, b.h - 1), dx: 1, dy: 0 };
+
+  setTile(tiles, door.x, door.y, Tile.Floor);
+  return door;
+}
+
+/** Fell any trees standing in the first few tiles outside a doorway. */
+function clearDoorway(tiles: Uint8Array, door: Door, length: number): void {
+  for (let i = 1; i <= length; i++) {
+    const tx = door.x + door.dx * i;
+    const ty = door.y + door.dy * i;
+    const t = tileAt(tiles, tx, ty);
+    if (t === Tile.Wall) break; // ran into the neighbours; stop there
+    if (t === Tile.Tree) setTile(tiles, tx, ty, Tile.Grass);
+    // Widen by one on each side so the gap is never a single diagonal squeeze.
+    for (const [ox, oy] of [
+      [door.dy, door.dx],
+      [-door.dy, -door.dx],
+    ] as const) {
+      if (tileAt(tiles, tx + ox, ty + oy) === Tile.Tree) {
+        setTile(tiles, tx + ox, ty + oy, Tile.Grass);
+      }
+    }
+  }
+}
+
+/**
+ * Guarantees every doorway can be walked to from the base. Flood fills the open
+ * tiles, then for each cut-off door runs a 0-1 BFS where stepping through a tree
+ * costs 1 and open ground costs nothing, and fells the trees on the cheapest
+ * route back to the connected area. Walls and water are never carved.
+ */
+function connectBuildings(tiles: Uint8Array, doors: Door[], basePos: Vec): void {
+  const start = Math.floor(basePos.y / CONFIG.tile) * CONFIG.mapW + Math.floor(basePos.x / CONFIG.tile);
+  let reachable = floodFill(tiles, start);
+
+  for (const door of doors) {
+    const index = door.y * CONFIG.mapW + door.x;
+    if (reachable[index]) continue;
+    if (carveToReachable(tiles, index, reachable)) {
+      reachable = floodFill(tiles, start);
+    }
+  }
+}
+
+function walkable(tile: number): boolean {
+  return tile !== Tile.Wall && tile !== Tile.Water && tile !== Tile.Tree;
+}
+
+function floodFill(tiles: Uint8Array, start: number): Uint8Array {
+  const seen = new Uint8Array(tiles.length);
+  if (!walkable(tiles[start]!)) return seen;
+  const queue = [start];
+  seen[start] = 1;
+  while (queue.length > 0) {
+    const index = queue.pop()!;
+    const tx = index % CONFIG.mapW;
+    const ty = Math.floor(index / CONFIG.mapW);
+    for (const [dx, dy] of NEIGHBOURS) {
+      const nx = tx + dx;
+      const ny = ty + dy;
+      if (nx < 0 || ny < 0 || nx >= CONFIG.mapW || ny >= CONFIG.mapH) continue;
+      const next = ny * CONFIG.mapW + nx;
+      if (seen[next] || !walkable(tiles[next]!)) continue;
+      seen[next] = 1;
+      queue.push(next);
+    }
+  }
+  return seen;
+}
+
+const NEIGHBOURS = [
+  [1, 0],
+  [-1, 0],
+  [0, 1],
+  [0, -1],
+] as const;
+
+function carveToReachable(tiles: Uint8Array, from: number, reachable: Uint8Array): boolean {
+  const INF = 0x7fffffff;
+  const dist = new Int32Array(tiles.length).fill(INF);
+  const prev = new Int32Array(tiles.length).fill(-1);
+  const deque: number[] = [from];
+  dist[from] = 0;
+
+  let target = -1;
+  while (deque.length > 0) {
+    const index = deque.shift()!;
+    if (reachable[index]) {
+      target = index;
+      break;
+    }
+    const tx = index % CONFIG.mapW;
+    const ty = Math.floor(index / CONFIG.mapW);
+    for (const [dx, dy] of NEIGHBOURS) {
+      const nx = tx + dx;
+      const ny = ty + dy;
+      if (nx < 0 || ny < 0 || nx >= CONFIG.mapW || ny >= CONFIG.mapH) continue;
+      const next = ny * CONFIG.mapW + nx;
+      const tile = tiles[next]!;
+      if (tile === Tile.Wall || tile === Tile.Water) continue;
+      const cost = tile === Tile.Tree ? 1 : 0;
+      if (dist[index]! + cost >= dist[next]!) continue;
+      dist[next] = dist[index]! + cost;
+      prev[next] = index;
+      if (cost === 0) deque.unshift(next);
+      else deque.push(next);
+    }
+  }
+
+  if (target < 0) return false;
+  for (let at = target; at !== -1; at = prev[at]!) {
+    if (tiles[at] === Tile.Tree) tiles[at] = Tile.Grass;
+  }
+  return true;
 }
 
 /** A walkable tile centre near `pos`, searched outward in rings. */

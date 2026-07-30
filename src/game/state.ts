@@ -29,11 +29,16 @@ export function createGame(setup: Setup): GameState {
       world.tiles,
       tileCenter(b.x + Math.floor(b.w / 2), b.y + Math.floor(b.h / 2)),
     );
+    // Survivors are drawn from the same pool of bodies the player picks from,
+    // so the base fills up with people, cats, fairies and dragonlings.
+    const kin = rng.pick(mode.species);
     const name = rng.pick(FIRST_NAMES);
     survivors.push({
       id: nextId++,
       name,
-      appearance: randomAppearance(rng, name),
+      appearance: randomAppearance(rng, name, kin.kind),
+      speciesId: kin.id,
+      flies: kin.flies === true,
       pos,
       hp: 40,
       status: 'waiting',

@@ -40,6 +40,7 @@ function followPlayer(state: GameState, s: Survivor, dt: number): void {
     (dx / len) * FOLLOW_SPEED * dt,
     (dy / len) * FOLLOW_SPEED * dt,
     SURVIVOR_RADIUS,
+    s.flies,
   );
 }
 
@@ -60,7 +61,14 @@ function driftInsideBase(state: GameState, s: Survivor, dt: number): void {
   const dx = spot.x - s.pos.x;
   const dy = spot.y - s.pos.y;
   const len = Math.hypot(dx, dy) || 1;
-  moveWithCollision(state.tiles, s.pos, (dx / len) * 90 * dt, (dy / len) * 90 * dt, SURVIVOR_RADIUS);
+  moveWithCollision(
+    state.tiles,
+    s.pos,
+    (dx / len) * 90 * dt,
+    (dy / len) * 90 * dt,
+    SURVIVOR_RADIUS,
+    s.flies,
+  );
 }
 
 function applyJobs(state: GameState, dt: number): void {
