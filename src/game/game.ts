@@ -5,7 +5,8 @@ import { updateBase } from './systems/base';
 import { updatePlayer } from './systems/player';
 import { updateSurvivors } from './systems/survivors';
 import { spawnWave, updateThreats } from './systems/threats';
-import type { GameState } from './types';
+import type { GameState, JobId, ResourceId } from './types';
+import { findOpenNear } from './world';
 
 let trickleCarry = 0;
 
@@ -29,6 +30,38 @@ export function updateGame(state: GameState, input: Input, dt: number): void {
   updateClock(state, dt);
   updateThreats(state, dt);
   updateBase(state, dt);
+}
+
+/**
+ * Debug skip: stock the store, move a working crew into the base and end prep.
+ *
+ * The prep phase is ten minutes of scavenging, which is a long way to walk
+ * every time you want to look at a night. Pressing it again during the
+ * apocalypse tops the base up and pulls in the next crew.
+ */
+export function debugFastForward(state: GameState): void {
+  if (state.phase === 'over') return;
+
+  for (const [id, amount] of Object.entries(CONFIG.debug.grant)) {
+    state.store[id as ResourceId] += amount;
+  }
+
+  // One of each job, so the base actually forages, repairs and shoots back.
+  const jobs: JobId[] = ['forager', 'builder', 'guard'];
+  const waiting = state.survivors.filter((s) => s.status !== 'home');
+  const taken = waiting.slice(0, CONFIG.debug.survivors);
+  const spot = findOpenNear(state.tiles, state.base.pos);
+  taken.forEach((s, i) => {
+    s.status = 'home';
+    s.job = jobs[i % jobs.length]!;
+    // They land on the yard together; `driftInsideBase` spreads them out.
+    s.pos.x = spot.x;
+    s.pos.y = spot.y;
+  });
+
+  pushLog(state, `[debug] Supplies, ${taken.length} hands, and nightfall.`, 'info');
+
+  if (state.phase === 'prep') beginApocalypse(state);
 }
 
 function beginApocalypse(state: GameState): void {

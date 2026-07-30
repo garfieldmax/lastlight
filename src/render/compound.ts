@@ -34,8 +34,24 @@ export interface Compound {
 }
 
 const STAKES = 46;
-/** Stakes left out for the gateway, centred on the gate bearing. */
-const GATE_SPAN = 3;
+/**
+ * Stakes left out for the gateway, centred on the gate bearing. Wide enough
+ * that the built gate frame lands inside the opening instead of clashing with
+ * the stakes either side of it.
+ */
+const GATE_SPAN = 5;
+
+/**
+ * Yaw that puts a part's local +X along the palisade and its +Z pointing out
+ * of the compound, for a part sitting at `angle` on the ring.
+ *
+ * Everything on the perimeter needs this. `rotationY(-angle)` — the obvious
+ * guess — lays +X along the *radius* instead, which turns rails, plates,
+ * sandbags and the gate across the wall rather than along it.
+ */
+function ringYaw(angle: number): number {
+  return Math.PI / 2 - angle;
+}
 
 export function buildCompound(params: CompoundParams): Compound {
   const { baseX, baseZ, seed, palette, terrain } = params;
@@ -176,6 +192,8 @@ export function buildCompound(params: CompoundParams): Compound {
   // ---- placement ----------------------------------------------------------
   const m = new THREE.Matrix4();
   const q = new THREE.Quaternion();
+  const yawQ = new THREE.Quaternion();
+  const tiltAxis = new THREE.Vector3();
   const e = new THREE.Euler();
   const pos = new THREE.Vector3();
   const scl = new THREE.Vector3();
@@ -222,8 +240,10 @@ export function buildCompound(params: CompoundParams): Compound {
       const lean = inBreach ? 1.35 : strain * (hash01(stakeIndex, 4, seed) - 0.4) * 0.5;
       const sink = inBreach ? 0.35 : strain * hash01(stakeIndex, 5, seed) * 0.18;
 
-      e.set(Math.cos(angle) * lean, -angle, Math.sin(angle) * -lean);
-      q.setFromEuler(e);
+      // Lean is a tilt about the tangent, so a stake always goes over away
+      // from the yard however far round the ring it sits.
+      tiltAxis.set(Math.sin(angle), 0, -Math.cos(angle));
+      q.setFromAxisAngle(tiltAxis, lean).multiply(yawQ.setFromEuler(e.set(0, ringYaw(angle), 0)));
       m.compose(
         pos.set(Math.cos(angle) * r, -sink, Math.sin(angle) * r),
         q,
@@ -246,18 +266,20 @@ export function buildCompound(params: CompoundParams): Compound {
       // Sandbags stay put even when the stakes go over.
       m.compose(
         pos.set(Math.cos(angle) * (r - 0.42), 0, Math.sin(angle) * (r - 0.42)),
-        q.setFromEuler(e.set(0, -angle, 0)),
+        q.setFromEuler(e.set(0, ringYaw(angle), 0)),
         scl.set(1, 1, 1),
       );
       bags.setMatrixAt(i, m);
 
-      // Two rails per bay, hidden where the wall is down.
+      // Two rails per bay, hidden where the wall is down and where the bay is
+      // the gateway — otherwise a rail juts out over the opening.
+      const overGate = gateSet.has((stakeIndex + 1) % STAKES);
       for (let band = 0; band < 2; band++) {
         const mid = angle + railStep / 2;
         const railY = (0.55 + band * 0.62) * height - sink;
         m.compose(
-          pos.set(Math.cos(mid) * r, inBreach ? -4 : railY, Math.sin(mid) * r),
-          q.setFromEuler(e.set(0, -mid, 0)),
+          pos.set(Math.cos(mid) * r, inBreach || overGate ? -4 : railY, Math.sin(mid) * r),
+          q.setFromEuler(e.set(0, ringYaw(mid), 0)),
           scl.set(1, 1, 1),
         );
         rails.setMatrixAt(i * 2 + band, m);
@@ -359,7 +381,7 @@ function addGate(out: Part[], gateIndex: number, radius: number, pal: LocationPa
   }
 
   const m = new THREE.Matrix4()
-    .makeRotationY(-angle)
+    .makeRotationY(ringYaw(angle))
     .premultiply(
       new THREE.Matrix4().makeTranslation(Math.cos(angle) * radius, 0, Math.sin(angle) * radius),
     );

@@ -156,7 +156,9 @@ flag rather than a new system.
 - No pathfinding (above).
 - Threats spawn at map edges and beeline; there is no sense of a front.
 - Nothing to spend medicine on except healing yourself.
-- Animation is one walk cycle and a bob. No attack swing, no death, no idle.
+- Characters have body-specific attacks, unsynchronised idles and work/search
+  poses. Threats stagger and topple; player and survivor deaths still have no
+  bespoke animation.
 - Camera yaws on right-drag (`C` re-centres it) but pitch is not controllable.
   Pitch is fixed at play zoom and only drops when you zoom right out, where a
   roof can hide a character.
@@ -188,8 +190,8 @@ flag rather than a new system.
    body (bunny, wolf, robot) is roughly one `build*` function plus a species
    entry.
 4. **Grid A\* pathfinding.** Required before the city map is worth building.
-5. **Animation pass.** Attack swing, a stagger when hit, an idle sway. The rig
-   is already there — `Avatar` exposes the limb pivots.
+5. **Feedback pass.** Add player/survivor death reactions and combat audio.
+   Attack, work, search, stagger and threat topples now cover the visual core.
 6. **Second location (city).** Reuses the generator with different constants;
    the real work is (4) and denser building layouts.
 7. **Second mode (mammal).** The cheapest of the two remaining modes: same

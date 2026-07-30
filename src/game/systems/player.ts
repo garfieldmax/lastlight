@@ -247,7 +247,7 @@ function attack(state: GameState): void {
     const len = Math.hypot(dx, dy) || 1;
     if ((dx / len) * p.facing.x + (dy / len) * p.facing.y < 0.1) continue;
     t.hp -= damage;
-    t.hurtTimer = 0.15;
+    t.hurtTimer = CONFIG.animation.hitStaggerSeconds;
     hit = true;
   }
   if (hit) state.threats = state.threats.filter((t) => t.hp > 0);

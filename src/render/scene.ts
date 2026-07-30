@@ -11,7 +11,11 @@ import { paletteFor, sampleSky, shade, type SkySample } from './palette';
 import { buildProps, type Props } from './props';
 import { Sky } from './sky';
 import { Terrain } from './terrain';
-import { buildThreatModel, type ThreatModel } from './threatModel';
+import {
+  buildThreatModel,
+  disposeThreatModel,
+  type ThreatModel,
+} from './threatModel';
 
 /** Game logic is in pixels; the scene is in tiles. */
 const U = CONFIG.tile;
@@ -29,6 +33,30 @@ interface Tracked<T> {
   model: T;
   phase: number;
   last: Vec;
+  moveWeight: number;
+  lastAttackTimer: number;
+  attackPhase: number | null;
+  jobKind: 'guard' | 'build' | null;
+  jobPhase: number | null;
+  jobStarted: boolean;
+  deathPhase: number | null;
+  deathY: number;
+}
+
+function track<T>(model: T, pos: Vec): Tracked<T> {
+  return {
+    model,
+    phase: 0,
+    last: { ...pos },
+    moveWeight: 0,
+    lastAttackTimer: 0,
+    attackPhase: null,
+    jobKind: null,
+    jobPhase: null,
+    jobStarted: false,
+    deathPhase: null,
+    deathY: 0,
+  };
 }
 
 /**
@@ -88,6 +116,9 @@ export class SceneRenderer {
   /** Wall clock, not game time: wind should not speed up at ×16. */
   private startedAt = performance.now();
   private lastFrame = performance.now();
+  /** Readable animation clock: simulation-scaled, but capped during fast-forward. */
+  private motionTime = 0;
+  private lastSimElapsed = 0;
 
   constructor(private canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -182,6 +213,11 @@ export class SceneRenderer {
     return this.yaw;
   }
 
+  /** Last rendered frame's draw-call count, used by the real-GL shot harness. */
+  get drawCalls(): number {
+    return this.renderer.info.render.calls;
+  }
+
   /**
    * Swings the view back to north. Eases rather than snapping, and picks the
    * nearest whole turn, so a camera spun three times round comes back the short
@@ -206,11 +242,15 @@ export class SceneRenderer {
     const dt = Math.min((now - this.lastFrame) / 1000, 0.1);
     this.lastFrame = now;
     const elapsed = (now - this.startedAt) / 1000;
+    const simDt = Math.max(0, state.elapsed - this.lastSimElapsed);
+    const motionDt = Math.min(simDt, dt * CONFIG.animation.maxVisualTimeScale);
+    this.lastSimElapsed = state.elapsed;
+    this.motionTime += motionDt;
 
     this.updateLighting(state);
-    this.syncPlayer(state);
-    this.syncSurvivors(state);
-    this.syncThreats(state);
+    this.syncPlayer(state, elapsed, dt, motionDt);
+    this.syncSurvivors(state, elapsed, dt, motionDt);
+    this.syncThreats(state, elapsed, dt, motionDt);
     this.syncContainers(state);
 
     this.flora?.update(elapsed);
@@ -304,6 +344,8 @@ export class SceneRenderer {
     backdrop.position.set(CONFIG.mapW / 2, -2.6, CONFIG.mapH / 2);
     this.worldGroup.add(backdrop);
 
+    this.motionTime = state.elapsed;
+    this.lastSimElapsed = state.elapsed;
     this.builtFor = state;
   }
 
@@ -337,7 +379,10 @@ export class SceneRenderer {
       disposeAvatar(t.model);
     }
     this.avatars.clear();
-    for (const t of this.threats.values()) this.scene.remove(t.model.root);
+    for (const t of this.threats.values()) {
+      this.scene.remove(t.model.root);
+      disposeThreatModel(t.model);
+    }
     this.threats.clear();
     this.containerMeshes.clear();
     if (this.player) {
@@ -353,38 +398,117 @@ export class SceneRenderer {
     return this.terrain?.heightAt(pos.x / U, pos.y / U) ?? 0;
   }
 
-  private syncPlayer(state: GameState): void {
+  private syncPlayer(state: GameState, elapsed: number, dt: number, motionDt: number): void {
     if (!this.player) {
       const avatar = buildAvatar(state.setup.appearance);
       this.scene.add(avatar.root);
-      this.player = { model: avatar, phase: 0, last: { ...state.player.pos } };
+      this.player = track(avatar, state.player.pos);
     }
     const t = this.player;
-    const step = this.advance(t, state.player.pos);
+    this.advance(t, state.player.pos, dt, t.model.strideScale);
     t.model.root.position.set(
       state.player.pos.x / U,
       this.groundAt(state.player.pos),
       state.player.pos.y / U,
     );
     t.model.root.rotation.y = Math.atan2(state.player.facing.x, state.player.facing.y);
-    animateAvatar(t.model, t.phase, step.moving);
+    const attackProgress = this.advanceAttack(
+      t,
+      state.player.attackTimer,
+      CONFIG.player.attackCooldown,
+      motionDt,
+    );
+    const staggerFloor = CONFIG.player.hurtInvuln - CONFIG.animation.hitStaggerSeconds;
+    const hurtAmount =
+      state.player.invulnTimer > staggerFloor
+        ? (state.player.invulnTimer - staggerFloor) / CONFIG.animation.hitStaggerSeconds
+        : 0;
+    const searchProgress =
+      state.player.searchTargetId !== null
+        ? clamp(state.player.searchProgress / CONFIG.loot.searchSeconds, 0, 1)
+        : null;
+    animateAvatar(t.model, {
+      walkPhase: t.phase,
+      moveWeight: t.moveWeight,
+      motionTime: this.motionTime,
+      idleTime: elapsed,
+      attackProgress,
+      searchProgress,
+      workProgress: null,
+      hurtAmount,
+    });
   }
 
-  private syncSurvivors(state: GameState): void {
+  private syncSurvivors(
+    state: GameState,
+    elapsed: number,
+    dt: number,
+    motionDt: number,
+  ): void {
     const alive = new Set<number>();
+    const guardRange = CONFIG.base.radiusTiles * U + CONFIG.threats.guardReach;
+    const guardTargets = state.threats.filter(
+      (th) => Math.hypot(th.pos.x - state.base.pos.x, th.pos.y - state.base.pos.y) <= guardRange,
+    );
     for (const s of state.survivors) {
       alive.add(s.id);
       let tracked = this.avatars.get(s.id);
       if (!tracked) {
         const avatar = buildAvatar(s.appearance);
         this.scene.add(avatar.root);
-        tracked = { model: avatar, phase: 0, last: { ...s.pos } };
+        tracked = track(avatar, s.pos);
         this.avatars.set(s.id, tracked);
       }
-      const step = this.advance(tracked, s.pos);
+      const step = this.advance(tracked, s.pos, dt, tracked.model.strideScale);
       tracked.model.root.position.set(s.pos.x / U, this.groundAt(s.pos), s.pos.y / U);
       if (step.moving) tracked.model.root.rotation.y = Math.atan2(step.dx, step.dy);
-      animateAvatar(tracked.model, tracked.phase, step.moving);
+
+      let requestedJob: 'guard' | 'build' | null = null;
+      if (s.status === 'home' && s.job === 'guard' && guardTargets.length > 0) {
+        let target = guardTargets[0]!;
+        let nearest = Number.POSITIVE_INFINITY;
+        for (const candidate of guardTargets) {
+          const d = Math.hypot(candidate.pos.x - s.pos.x, candidate.pos.y - s.pos.y);
+          if (d >= nearest) continue;
+          nearest = d;
+          target = candidate;
+        }
+        tracked.model.root.rotation.y = Math.atan2(
+          target.pos.x - s.pos.x,
+          target.pos.y - s.pos.y,
+        );
+        const rangedBody = s.appearance.kind === 'fairy' || s.appearance.kind === 'dragon';
+        if (rangedBody || nearest <= CONFIG.player.attackRange) requestedJob = 'guard';
+      } else if (
+        s.status === 'home' &&
+        s.job === 'builder' &&
+        state.base.wallHp < state.base.wallMaxHp
+      ) {
+        // Builders work outward toward the perimeter instead of hammering the
+        // centre of the yard.
+        tracked.model.root.rotation.y = Math.atan2(
+          s.pos.x - state.base.pos.x,
+          s.pos.y - state.base.pos.y,
+        );
+        requestedJob = 'build';
+      }
+
+      const job = this.advanceJobAction(
+        tracked,
+        requestedJob,
+        motionDt,
+        (s.id * 0.173) % 1,
+      );
+      animateAvatar(tracked.model, {
+        walkPhase: tracked.phase,
+        moveWeight: tracked.moveWeight,
+        motionTime: this.motionTime + s.id * 0.29,
+        idleTime: elapsed + s.id * 0.41,
+        attackProgress: job?.kind === 'guard' ? job.progress : null,
+        searchProgress: null,
+        workProgress: job?.kind === 'build' ? job.progress : null,
+        hurtAmount: 0,
+      });
     }
     for (const [id, tracked] of [...this.avatars]) {
       if (alive.has(id)) continue;
@@ -394,7 +518,12 @@ export class SceneRenderer {
     }
   }
 
-  private syncThreats(state: GameState): void {
+  private syncThreats(
+    state: GameState,
+    elapsed: number,
+    dt: number,
+    motionDt: number,
+  ): void {
     const alive = new Set<number>();
     for (const th of state.threats) {
       alive.add(th.id);
@@ -402,18 +531,54 @@ export class SceneRenderer {
       if (!tracked) {
         const model = buildThreatModel(th.kind.id, th.kind.color);
         this.scene.add(model.root);
-        tracked = { model, phase: 0, last: { ...th.pos } };
+        tracked = track(model, th.pos);
         this.threats.set(th.id, tracked);
       }
-      const step = this.advance(tracked, th.pos);
+      tracked.deathPhase = null;
+      const step = this.advance(tracked, th.pos, dt, tracked.model.strideScale);
       tracked.model.root.position.set(th.pos.x / U, this.groundAt(th.pos), th.pos.y / U);
+      tracked.model.root.rotation.z = 0;
       if (step.moving) tracked.model.root.rotation.y = Math.atan2(step.dx, step.dy);
-      tracked.model.update(tracked.phase, step.moving);
+      const attackProgress = this.advanceAttack(
+        tracked,
+        th.attackTimer,
+        CONFIG.threats.attackCooldown,
+        motionDt,
+      );
+      tracked.model.update({
+        walkPhase: tracked.phase,
+        moveWeight: tracked.moveWeight,
+        motionTime: this.motionTime + th.id * 0.29,
+        idleTime: elapsed + th.id * 0.29,
+        attackProgress,
+        searchProgress: null,
+        workProgress: null,
+        hurtAmount: clamp(
+          th.hurtTimer / CONFIG.animation.hitStaggerSeconds,
+          0,
+          1,
+        ),
+      });
       tracked.model.setHurt(th.hurtTimer > 0);
     }
     for (const [id, tracked] of [...this.threats]) {
       if (alive.has(id)) continue;
+      if (tracked.deathPhase === null) {
+        tracked.deathPhase = 0;
+        tracked.deathY = tracked.model.root.position.y;
+        tracked.model.setHurt(false);
+      }
+      tracked.deathPhase = Math.min(
+        1,
+        tracked.deathPhase + dt / CONFIG.animation.threatDeathSeconds,
+      );
+      const fall = 1 - Math.pow(1 - tracked.deathPhase, 3);
+      tracked.model.root.rotation.z = (id % 2 === 0 ? -1 : 1) * fall * Math.PI * 0.48;
+      const sink = Math.max(0, (tracked.deathPhase - 0.55) / 0.45);
+      tracked.model.root.position.y = tracked.deathY - sink * sink * 0.28;
+      if (tracked.deathPhase < 1) continue;
       this.scene.remove(tracked.model.root);
+      disposeThreatModel(tracked.model);
       this.threats.delete(id);
     }
   }
@@ -446,15 +611,75 @@ export class SceneRenderer {
 
   // ---------------------------------------------------------------- camera & light
 
-  /** Advances the walk cycle and reports the step taken since the last frame. */
-  private advance(tracked: Tracked<unknown>, pos: Vec): { moving: boolean; dx: number; dy: number } {
+  /** Advances the distance-driven walk cycle and eases the pose in/out. */
+  private advance(
+    tracked: Tracked<unknown>,
+    pos: Vec,
+    dt: number,
+    strideScale: number,
+  ): { moving: boolean; dx: number; dy: number } {
     const dx = pos.x - tracked.last.x;
     const dy = pos.y - tracked.last.y;
     const d = Math.hypot(dx, dy);
     tracked.last = { x: pos.x, y: pos.y };
     const moving = d > 0.4;
-    if (moving) tracked.phase += d * 0.35;
+    const blend = Math.min(1, dt * CONFIG.animation.moveBlendPerSec);
+    tracked.moveWeight += ((moving ? 1 : 0) - tracked.moveWeight) * blend;
+    if (d > 0.05) {
+      tracked.phase +=
+        (d * CONFIG.animation.walkPhasePerPixel) / Math.max(0.35, strideScale);
+    }
     return { moving, dx, dy };
+  }
+
+  /**
+   * Detects the cooldown reset that means "an attack happened", then plays the
+   * complete visual one-shot on the capped animation clock. At ×16 this still
+   * gets several readable frames instead of skipping the FX window.
+   */
+  private advanceAttack(
+    tracked: Tracked<unknown>,
+    timer: number,
+    cooldown: number,
+    motionDt: number,
+  ): number | null {
+    if (timer > tracked.lastAttackTimer + 0.001) tracked.attackPhase = 0;
+    tracked.lastAttackTimer = timer;
+    if (tracked.attackPhase === null) return null;
+    const progress = tracked.attackPhase;
+    tracked.attackPhase += motionDt / cooldown;
+    if (tracked.attackPhase >= 1) tracked.attackPhase = null;
+    return progress;
+  }
+
+  private advanceJobAction(
+    tracked: Tracked<unknown>,
+    requested: 'guard' | 'build' | null,
+    motionDt: number,
+    phaseOffset: number,
+  ): { kind: 'guard' | 'build'; progress: number } | null {
+    if (requested !== null && tracked.jobKind !== requested) {
+      tracked.jobKind = requested;
+      tracked.jobPhase = tracked.jobStarted ? 0 : phaseOffset;
+      tracked.jobStarted = true;
+    } else if (requested !== null && tracked.jobPhase === null) {
+      tracked.jobKind = requested;
+      tracked.jobPhase = 0;
+    }
+    if (tracked.jobKind === null || tracked.jobPhase === null) return null;
+
+    const kind = tracked.jobKind;
+    const progress = tracked.jobPhase;
+    const cooldown =
+      kind === 'guard'
+        ? CONFIG.jobs.guardAttackCooldown
+        : CONFIG.jobs.builderWorkCooldown;
+    tracked.jobPhase += motionDt / cooldown;
+    if (tracked.jobPhase >= 1) {
+      tracked.jobPhase = null;
+      tracked.jobKind = null;
+    }
+    return { kind, progress };
   }
 
   private updateCamera(state: GameState, dt: number): void {

@@ -18,6 +18,8 @@ export interface TimeState {
 export interface HudHandlers {
   onSpeed(scale: number): void;
   onTogglePause(): void;
+  /** Skip the prep phase with a stocked, staffed base. */
+  onDebugAdvance(): void;
 }
 
 export class Hud {
@@ -41,8 +43,10 @@ export class Hud {
   private prompt = el('prompt');
   private speedButtons = [...document.querySelectorAll<HTMLButtonElement>('[data-speed]')];
   private pauseButton = el<HTMLButtonElement>('pause-btn');
+  private debugButton = el<HTMLButtonElement>('debug-advance-btn');
 
   private lastLogAt = -1;
+  private lastPhase = '';
 
   constructor(handlers: HudHandlers) {
     // Blur after every click, or the button keeps focus and swallows Space.
@@ -55,6 +59,10 @@ export class Hud {
     this.pauseButton.addEventListener('click', () => {
       handlers.onTogglePause();
       this.pauseButton.blur();
+    });
+    this.debugButton.addEventListener('click', () => {
+      handlers.onDebugAdvance();
+      this.debugButton.blur();
     });
   }
 
@@ -72,6 +80,14 @@ export class Hud {
     }
     this.pauseButton.classList.toggle('paused', time.paused);
     this.pauseButton.textContent = time.paused ? '▶' : '❚❚';
+
+    if (state.phase !== this.lastPhase) {
+      this.lastPhase = state.phase;
+      this.debugButton.title =
+        state.phase === 'prep'
+          ? `Debug: stock the base, bring in ${CONFIG.debug.survivors}, skip to nightfall`
+          : `Debug: stock the base, bring in ${CONFIG.debug.survivors} more`;
+    }
 
     if (state.phase === 'prep') {
       this.phaseLabel.textContent = 'UNTIL IT BEGINS';

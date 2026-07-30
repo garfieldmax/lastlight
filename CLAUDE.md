@@ -37,6 +37,11 @@ dusk, night with a breached wall, dawn with a reinforced wall) and writes PNGs
 to `.shots/`. **Then read the PNGs.** It fails the run on any browser console
 error, which is the only way to catch a broken shader.
 
+Playing by hand, the `dbg` button in the HUD time controls (`debugFastForward`
+in `src/game/game.ts`) stocks the store, moves a survivor into each job and ends
+the prep phase, so you reach a staffed base under attack without walking the
+ten-minute scavenge first.
+
 Run `shots` after any change under `src/render/`, and actually look at the
 images — the last pass had three bugs that every automated check passed:
 grass rendering as black scribbles, tufts speckling away, and a deprecated

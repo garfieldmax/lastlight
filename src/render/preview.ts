@@ -15,6 +15,8 @@ export class AvatarPreview {
   private spin = true;
   private walking = false;
   private phase = 0;
+  private moveWeight = 0;
+  private elapsed = 0;
   private running = false;
   private lastTime = 0;
 
@@ -121,6 +123,7 @@ export class AvatarPreview {
   }
 
   private tick(dt: number): void {
+    this.elapsed += dt;
     const w = this.canvas.clientWidth;
     const h = this.canvas.clientHeight;
     if (w > 0 && h > 0) {
@@ -131,8 +134,18 @@ export class AvatarPreview {
     if (this.spin) this.yaw += dt * 0.5;
     if (this.avatar) {
       this.avatar.root.rotation.y = this.yaw;
-      if (this.walking) this.phase += dt * 7;
-      animateAvatar(this.avatar, this.phase, this.walking);
+      this.moveWeight += ((this.walking ? 1 : 0) - this.moveWeight) * Math.min(1, dt * 10);
+      if (this.walking) this.phase += dt * 5;
+      animateAvatar(this.avatar, {
+        walkPhase: this.phase,
+        moveWeight: this.moveWeight,
+        motionTime: this.elapsed,
+        idleTime: this.elapsed,
+        attackProgress: null,
+        searchProgress: null,
+        workProgress: null,
+        hurtAmount: 0,
+      });
     }
     this.renderer.render(this.scene, this.camera);
   }

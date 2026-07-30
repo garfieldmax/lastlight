@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { Appearance, Pattern, WingStyle } from './appearance';
+import { mergeParts, type Part } from './geo';
 
 /**
  * Everything is boxes. One model builder is shared by the character creator
@@ -8,6 +9,9 @@ import type { Appearance, Pattern, WingStyle } from './appearance';
  */
 export interface Avatar {
   root: THREE.Group;
+  kind: Appearance['kind'];
+  /** Relative stride length. Taller/larger bodies take fewer steps per pixel. */
+  strideScale: number;
   /** Limb pivots, swung by `animateAvatar`. On four-legged bodies the "arms" are the front legs. */
   legL: THREE.Group;
   legR: THREE.Group;
@@ -18,9 +22,19 @@ export interface Avatar {
   wingR: THREE.Group | null;
   /** Height the body floats at. Non-zero for the flyers. */
   hover: number;
+  /** Species-specific transient effect: claws, spell burst or flame breath. */
+  attackFx: THREE.Object3D | null;
+  /** Typed handle for the weapon/tool supplied by the shared avatar builder. */
+  heldItem: THREE.Object3D | null;
 }
 
 const HOVER: Record<string, number> = { cat: 0.3, fairy: 0.5 };
+const STRIDE_SCALE: Record<Appearance['kind'], number> = {
+  human: 1,
+  cat: 0.62,
+  fairy: 0.72,
+  dragon: 0.9,
+};
 
 function mat(color: string): THREE.MeshLambertMaterial {
   return new THREE.MeshLambertMaterial({ color });
@@ -49,7 +63,7 @@ function cone(r: number, h: number, material: THREE.Material, x = 0, y = 0, z = 
 }
 
 /** A limb that rotates about its top end. */
-function limb(
+export function limb(
   w: number,
   h: number,
   d: number,
@@ -73,6 +87,7 @@ export function buildAvatar(a: Appearance): Avatar {
           : buildHuman(a);
 
   avatar.hover = HOVER[a.kind] ?? 0;
+  avatar.strideScale = STRIDE_SCALE[a.kind] * a.height;
   avatar.body.position.y = avatar.hover;
   avatar.root.scale.set(a.build, a.height, a.build);
   return avatar;
@@ -85,6 +100,7 @@ function buildHuman(a: Appearance): Avatar {
   const shirt = mat(a.shirt);
   const pants = mat(a.pants);
   const shoes = mat(a.shoes);
+  const wood = mat('#765035');
 
   const root = new THREE.Group();
   const body = new THREE.Group();
@@ -102,6 +118,10 @@ function buildHuman(a: Appearance): Avatar {
   const armR = limb(0.14, 0.52, 0.16, shirt, { x: 0.3, y: 1.2 });
   armL.add(box(0.15, 0.13, 0.17, skin, 0, -0.56, 0));
   armR.add(box(0.15, 0.13, 0.17, skin, 0, -0.56, 0));
+  // Held items deliberately live in the shared builder: the creator preview
+  // advertises the same combat silhouette the player gets in-world.
+  const stick = box(0.075, 0.82, 0.075, wood, 0, -0.88, 0.03);
+  armR.add(stick);
   body.add(armL, armR);
 
   body.add(box(0.14, 0.1, 0.18, skin, 0, 1.29, 0)); // neck
@@ -111,7 +131,21 @@ function buildHuman(a: Appearance): Avatar {
   addHair(body, a, headY);
   addAccessory(body, a, headY, 1.02);
 
-  return { root, body, legL, legR, armL, armR, wingL: null, wingR: null, hover: 0 };
+  return {
+    root,
+    kind: 'human',
+    strideScale: 1,
+    body,
+    legL,
+    legR,
+    armL,
+    armR,
+    wingL: null,
+    wingR: null,
+    hover: 0,
+    attackFx: null,
+    heldItem: stick,
+  };
 }
 
 // --------------------------------------------------------------------- fairy
@@ -120,6 +154,7 @@ function buildFairy(a: Appearance): Avatar {
   const skin = mat(a.skin);
   const dress = mat(a.shirt);
   const shoes = mat(a.shoes);
+  const wandWood = mat('#77543c');
 
   const root = new THREE.Group();
   const body = new THREE.Group();
@@ -141,6 +176,15 @@ function buildFairy(a: Appearance): Avatar {
 
   const armL = limb(0.1, 0.44, 0.11, skin, { x: -0.22, y: 1.02 });
   const armR = limb(0.1, 0.44, 0.11, skin, { x: 0.22, y: 1.02 });
+  const wand = new THREE.Group();
+  wand.add(box(0.035, 0.52, 0.035, wandWood, 0, -0.6, 0));
+  const wandTip = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.075),
+    new THREE.MeshBasicMaterial({ color: lighten(a.wingColor, 0.45) }),
+  );
+  wandTip.position.y = -0.88;
+  wand.add(wandTip);
+  armR.add(wand);
   body.add(armL, armR);
 
   const headY = 1.32;
@@ -155,7 +199,24 @@ function buildFairy(a: Appearance): Avatar {
   right.position.set(0.07, 1.0, -0.14);
   body.add(left, right);
 
-  return { root, body, legL, legR, armL, armR, wingL: left, wingR: right, hover: 0 };
+  const attackFx = buildSpellFx(lighten(a.wingColor, 0.45));
+  body.add(attackFx);
+
+  return {
+    root,
+    kind: 'fairy',
+    strideScale: 1,
+    body,
+    legL,
+    legR,
+    armL,
+    armR,
+    wingL: left,
+    wingR: right,
+    hover: 0,
+    attackFx,
+    heldItem: wand,
+  };
 }
 
 // ----------------------------------------------------------------------- cat
@@ -205,7 +266,24 @@ function buildCat(a: Appearance): Avatar {
 
   addAccessory(body, a, headY, 0.55);
 
-  return { root, body, legL, legR, armL, armR, wingL: left, wingR: right, hover: 0 };
+  const attackFx = buildSwipeFx(lighten(a.eyes, 0.55));
+  body.add(attackFx);
+
+  return {
+    root,
+    kind: 'cat',
+    strideScale: 1,
+    body,
+    legL,
+    legR,
+    armL,
+    armR,
+    wingL: left,
+    wingR: right,
+    hover: 0,
+    attackFx,
+    heldItem: null,
+  };
 }
 
 // -------------------------------------------------------------------- dragon
@@ -268,10 +346,123 @@ function buildDragon(a: Appearance): Avatar {
 
   addAccessory(body, a, headY, 0.86);
 
-  return { root, body, legL, legR, armL, armR, wingL: left, wingR: right, hover: 0 };
+  const attackFx = buildFireFx();
+  body.add(attackFx);
+
+  return {
+    root,
+    kind: 'dragon',
+    strideScale: 1,
+    body,
+    legL,
+    legR,
+    armL,
+    armR,
+    wingL: left,
+    wingR: right,
+    hover: 0,
+    attackFx,
+    heldItem: null,
+  };
 }
 
 // ------------------------------------------------------------------- pieces
+
+function effectMaterial(opacity = 0.9): THREE.MeshBasicMaterial {
+  return new THREE.MeshBasicMaterial({
+    vertexColors: true,
+    transparent: true,
+    opacity,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+  });
+}
+
+function effectPart(
+  geo: THREE.BufferGeometry,
+  color: string,
+  position = new THREE.Vector3(),
+  rotation = new THREE.Euler(),
+  scale = new THREE.Vector3(1, 1, 1),
+): Part {
+  geo.applyMatrix4(
+    new THREE.Matrix4().compose(
+      position,
+      new THREE.Quaternion().setFromEuler(rotation),
+      scale,
+    ),
+  );
+  return { geo, color };
+}
+
+function mergedEffect(parts: Part[], opacity = 0.9): THREE.Mesh {
+  return new THREE.Mesh(mergeParts(parts), effectMaterial(opacity));
+}
+
+function buildSwipeFx(color: string): THREE.Mesh {
+  const parts: Part[] = [];
+  for (let i = 0; i < 3; i++) {
+    parts.push(effectPart(
+      new THREE.TorusGeometry(0.2 + i * 0.055, 0.016, 4, 18, Math.PI * 0.72),
+      color,
+      new THREE.Vector3(0, (i - 1) * 0.065, 0),
+      new THREE.Euler(0, 0, -0.35 - i * 0.05),
+    ));
+  }
+  const effect = mergedEffect(parts, 0.85);
+  effect.position.set(-0.04, 0.58, 0.72);
+  effect.visible = false;
+  return effect;
+}
+
+function buildSpellFx(color: string): THREE.Mesh {
+  const parts: Part[] = [effectPart(new THREE.OctahedronGeometry(0.12), color)];
+  for (const scale of [0.18, 0.26]) {
+    parts.push(effectPart(
+      new THREE.TorusGeometry(scale, 0.018, 4, 16),
+      color,
+      new THREE.Vector3(),
+      new THREE.Euler(0, 0, scale * 5),
+    ));
+  }
+  const effect = mergedEffect(parts);
+  effect.position.set(0.12, 0.92, 0.78);
+  effect.visible = false;
+  return effect;
+}
+
+function buildFireFx(): THREE.Mesh {
+  const parts: Part[] = [
+    effectPart(
+      new THREE.CylinderGeometry(0.22, 0.045, 0.9, 8),
+      '#ff6a24',
+      new THREE.Vector3(0, 0, 0.44),
+      new THREE.Euler(Math.PI / 2, 0, 0),
+    ),
+    effectPart(
+      new THREE.CylinderGeometry(0.11, 0.025, 0.68, 7),
+      '#ffe66f',
+      new THREE.Vector3(0, 0, 0.34),
+      new THREE.Euler(Math.PI / 2, 0, 0),
+    ),
+  ];
+  for (const [x, y, z, size] of [
+    [-0.12, 0.07, 0.76, 0.07],
+    [0.13, -0.05, 0.88, 0.055],
+    [0.02, 0.11, 1.0, 0.045],
+  ] as const) {
+    parts.push(effectPart(
+      new THREE.OctahedronGeometry(size),
+      '#ffb229',
+      new THREE.Vector3(x, y, z),
+    ));
+  }
+  const effect = mergedEffect(parts, 0.82);
+  effect.position.set(0, 1.25, 0.42);
+  effect.visible = false;
+  return effect;
+}
 
 function addEyes(
   body: THREE.Group,
@@ -462,22 +653,160 @@ function lighten(hex: string, amount: number): string {
   return `#${c.getHexString()}`;
 }
 
-/** `phase` advances while moving; 0 leaves the avatar standing still. */
-export function animateAvatar(avatar: Avatar, phase: number, moving: boolean): void {
-  const swing = moving ? Math.sin(phase) * 0.7 : 0;
+export interface AvatarAnimation {
+  /** Distance-driven walk phase. */
+  walkPhase: number;
+  /** Eased 0..1 movement blend. */
+  moveWeight: number;
+  /** Scaled simulation clock, capped by the renderer for readable fast-forward. */
+  motionTime: number;
+  /** Wall clock used only for idle life while paused. */
+  idleTime: number;
+  attackProgress: number | null;
+  searchProgress: number | null;
+  workProgress: number | null;
+  hurtAmount: number;
+}
+
+export function animateAvatar(avatar: Avatar, animation: AvatarAnimation): void {
+  const {
+    walkPhase,
+    motionTime,
+    idleTime,
+    attackProgress,
+    searchProgress,
+    workProgress,
+  } = animation;
+  const moveWeight = Math.max(0, Math.min(1, animation.moveWeight));
+  const restWeight = 1 - moveWeight;
+  const swing = Math.sin(walkPhase) * 0.7 * moveWeight;
   avatar.legL.rotation.x = swing;
   avatar.legR.rotation.x = -swing;
   avatar.armL.rotation.x = -swing * 0.8;
   avatar.armR.rotation.x = swing * 0.8;
+  avatar.legL.rotation.z = 0;
+  avatar.legR.rotation.z = 0;
+  avatar.armL.rotation.z = 0;
+  avatar.armR.rotation.z = 0;
 
-  // Flyers idle-hover; wings beat harder when moving.
-  const beat = Math.sin(phase * (moving ? 3 : 1.6));
-  if (avatar.wingL && avatar.wingR) {
-    avatar.wingL.rotation.z = -beat * (moving ? 0.55 : 0.25);
-    avatar.wingR.rotation.z = beat * (moving ? 0.55 : 0.25);
+  const idle = Math.sin(idleTime * 1.35);
+  const breath = Math.sin(idleTime * 2.1 + 0.8);
+  avatar.body.rotation.set(0, 0, idle * 0.022 * restWeight);
+  // Small, species-shaped rests keep a group from reading as statues.
+  if (avatar.kind === 'human') {
+    avatar.armL.rotation.z = (0.04 + idle * 0.025) * restWeight;
+    avatar.armR.rotation.z = (-0.04 - idle * 0.025) * restWeight;
+  } else if (avatar.kind === 'cat') {
+    avatar.legL.rotation.x += breath * 0.025 * restWeight;
+    avatar.legR.rotation.x -= breath * 0.025 * restWeight;
+  } else if (avatar.kind === 'fairy') {
+    avatar.legL.rotation.x += (0.08 + idle * 0.04) * restWeight;
+    avatar.legR.rotation.x -= (0.08 + idle * 0.04) * restWeight;
+  } else {
+    avatar.armL.rotation.x += breath * 0.035 * restWeight;
+    avatar.armR.rotation.x -= breath * 0.035 * restWeight;
+    avatar.body.rotation.z *= 0.55;
   }
-  const bob = avatar.hover > 0 ? beat * 0.06 : moving ? Math.abs(Math.sin(phase)) * 0.04 : 0;
-  avatar.body.position.y = avatar.hover + bob;
+
+  // Wings use simulation time, while the subtler body sway above stays alive
+  // on wall time when the game is paused.
+  const idleBeat = Math.sin(motionTime * 5.2);
+  const walkBeat = Math.sin(walkPhase * 3);
+  const beat = idleBeat + (walkBeat - idleBeat) * moveWeight;
+  if (avatar.wingL && avatar.wingR) {
+    const idleAmount = avatar.hover > 0 ? 0.25 : 0.08;
+    const moveAmount = avatar.hover > 0 ? 0.55 : 0.18;
+    const wingAmount = idleAmount + (moveAmount - idleAmount) * moveWeight;
+    avatar.wingL.rotation.z = -beat * wingAmount;
+    avatar.wingR.rotation.z = beat * wingAmount;
+  }
+  const bob =
+    avatar.hover > 0
+      ? beat * 0.06
+      : -Math.abs(Math.sin(walkPhase)) * 0.04 * moveWeight +
+        breath * 0.012 * restWeight;
+  avatar.body.position.set(0, avatar.hover + bob, 0);
+
+  if (avatar.attackFx) {
+    avatar.attackFx.visible = false;
+    avatar.attackFx.scale.setScalar(1);
+    avatar.attackFx.rotation.set(0, 0, 0);
+  }
+  if (searchProgress !== null && attackProgress === null) {
+    const rummage = Math.sin(searchProgress * Math.PI * 6);
+    avatar.body.rotation.x = 0.24;
+    avatar.body.position.y -= 0.12;
+    avatar.armL.rotation.x = -1.05 + rummage * 0.2;
+    avatar.armR.rotation.x = -1.05 - rummage * 0.2;
+    avatar.armL.rotation.z = 0.12;
+    avatar.armR.rotation.z = -0.12;
+    avatar.legL.rotation.x = 0.14;
+    avatar.legR.rotation.x = -0.14;
+  }
+
+  if (workProgress !== null) {
+    const t = Math.max(0, Math.min(1, workProgress));
+    const hammer = Math.pow(1 - t, 2);
+    avatar.armR.rotation.x = 0.35 - hammer * 2.2;
+    avatar.armR.rotation.z = -hammer * 0.28;
+    avatar.armL.rotation.x = -hammer * 0.55;
+    avatar.body.rotation.x = hammer * 0.08;
+    avatar.body.rotation.y = hammer * 0.18;
+  }
+
+  if (attackProgress !== null) {
+    const t = Math.max(0, Math.min(1, attackProgress));
+    // Damage already lands in the simulation. Begin on the impact pose and
+    // recover from it so the visible contact does not trail the hit.
+    const strike = Math.pow(1 - t, 2);
+
+    if (avatar.kind === 'human') {
+      avatar.armR.rotation.x = 0.45 - strike * 2.45;
+      avatar.armR.rotation.z = -strike * 0.34;
+      avatar.armL.rotation.x -= strike * 0.35;
+      avatar.body.rotation.y = strike * 0.34;
+      avatar.body.rotation.z -= strike * 0.08;
+    } else if (avatar.kind === 'cat') {
+      avatar.armR.rotation.x = -strike * 1.75;
+      avatar.armR.rotation.z = -strike * 0.95;
+      avatar.armL.rotation.x = strike * 0.35;
+      avatar.body.rotation.y = -strike * 0.28;
+      avatar.body.position.z = strike * 0.12;
+      if (avatar.attackFx) {
+        avatar.attackFx.visible = t < 0.68;
+        avatar.attackFx.rotation.z = -0.8 + t * 1.65;
+        avatar.attackFx.scale.setScalar(0.72 + strike * 0.45);
+      }
+    } else if (avatar.kind === 'fairy') {
+      avatar.armR.rotation.x = -strike * 1.65;
+      avatar.armR.rotation.z = -strike * 0.28;
+      avatar.armL.rotation.x = -strike * 0.75;
+      avatar.body.rotation.y = strike * 0.25;
+      if (avatar.attackFx) {
+        avatar.attackFx.visible = t < 0.78;
+        avatar.attackFx.rotation.z = t * 5;
+        avatar.attackFx.scale.setScalar(0.45 + strike * 1.05);
+      }
+    } else {
+      avatar.armL.rotation.x = -strike * 0.55;
+      avatar.armR.rotation.x = -strike * 0.55;
+      avatar.body.rotation.x = -strike * 0.22;
+      avatar.body.position.z = strike * 0.08;
+      if (avatar.attackFx) {
+        avatar.attackFx.visible = t < 0.74;
+        avatar.attackFx.scale.set(
+          0.72 + strike * 0.38,
+          0.72 + strike * 0.38,
+          0.25 + strike,
+        );
+      }
+    }
+  }
+
+  const hurt = Math.max(0, Math.min(1, animation.hurtAmount));
+  avatar.body.position.z -= hurt * 0.16;
+  avatar.body.rotation.x += hurt * 0.12;
+  avatar.body.rotation.z += hurt * 0.08;
 }
 
 export function disposeAvatar(avatar: Avatar): void {

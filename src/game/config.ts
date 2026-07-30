@@ -46,6 +46,10 @@ export const CONFIG = {
     repairHpPerSec: 1.6,
     /** Damage per guard per second against threats inside the base radius. */
     guardDps: 7,
+    /** Visual attack cadence for individual guards; damage remains aggregate DPS. */
+    guardAttackCooldown: 0.9,
+    /** Visual work cadence while a damaged wall is actively being repaired. */
+    builderWorkCooldown: 1.1,
   },
 
   threats: {
@@ -63,6 +67,27 @@ export const CONFIG = {
   loot: {
     /** Seconds of holding E to empty one container. */
     searchSeconds: 1.6,
+  },
+
+  animation: {
+    /** Radians of walk cycle per pixel for a baseline human. */
+    walkPhasePerPixel: 0.1,
+    /** How quickly movement blends in and out, per wall-clock second. */
+    moveBlendPerSec: 10,
+    /** Fast-forward cap for readable one-shot animation playback. */
+    maxVisualTimeScale: 4,
+    hitStaggerSeconds: 0.15,
+    threatDeathSeconds: 0.5,
+  },
+
+  /**
+   * The skip-prep button in the HUD. Enough of a base to look at without
+   * playing the ten-minute scavenge first: stock, staff and nightfall.
+   */
+  debug: {
+    grant: { food: 120, scrap: 90, meds: 15 },
+    /** Survivors pulled in per press, one per job. */
+    survivors: 3,
   },
 };
 

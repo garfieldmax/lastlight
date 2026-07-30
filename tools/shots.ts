@@ -85,8 +85,8 @@ page.on('pageerror', (e) => {
 
 const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
-const shoot = async (name: string): Promise<void> => {
-  await wait(700);
+const shoot = async (name: string, settleMs = 700): Promise<void> => {
+  await wait(settleMs);
   await page.screenshot({ path: `${OUT}/${name}.png` });
   console.log(`  ${OUT}/${name}.png`);
 };
@@ -199,6 +199,94 @@ await pose(`(g) => {
   g.base.wallHp = g.base.wallMaxHp;
 }`);
 await shoot('08-dawn-base');
+
+// Freeze a close perimeter fight at the readable middle of every attack. This
+// covers the player bash, all three enemy effects, and guard species attacks.
+await pose(`(g) => {
+  const center = { x: g.base.pos.x + 250, y: g.base.pos.y };
+  const kinds = [
+    { id: 'zombie', name: 'Zombie', blurb: '', hp: 30, speed: 42, damage: 9, aggroTiles: 7, weight: 3, siege: false, color: '#7fa05a' },
+    { id: 'parasite', name: 'Parasite', blurb: '', hp: 14, speed: 96, damage: 6, aggroTiles: 12, weight: 2, siege: false, color: '#c76fd0' },
+    { id: 'robot', name: 'Robot', blurb: '', hp: 55, speed: 52, damage: 16, aggroTiles: 4, weight: 1, siege: true, color: '#8fb6d6' },
+  ];
+  g.phase = 'over';
+  g.dayProgress = 0.35;
+  g.player.pos.x = center.x;
+  g.player.pos.y = center.y;
+  g.player.facing.x = -1;
+  g.player.facing.y = 0;
+  g.threats = kinds.map((kind, i) => ({
+    id: 9000 + i,
+    kind,
+    pos: { x: center.x - 88, y: center.y + (i - 1) * 42 },
+    hp: kind.hp,
+    attackTimer: 0.55,
+    hurtTimer: i === 0 ? 0.12 : 0,
+  }));
+  const bodies = ['human', 'cat', 'fairy', 'dragon'];
+  const survivorIds = [9100, 9101, 9102, 9105];
+  const survivorOffsets = [-42, 0, 42, 70];
+  g.survivors.slice(0, 4).forEach((s, i) => {
+    s.id = survivorIds[i];
+    s.appearance.kind = bodies[i];
+    s.status = 'home';
+    s.job = 'guard';
+    s.pos.x = center.x - 35;
+    s.pos.y = center.y + survivorOffsets[i];
+  });
+}`);
+await wait(250);
+await pose(`(g) => {
+  g.player.attackTimer = 0.2;
+  g.threats.forEach((t) => {
+    t.pos.x += 27;
+    t.attackTimer = 0.55;
+  });
+}`);
+await scroll(-2);
+await shoot('09-combat-feedback');
+const combatDrawCalls = await page.evaluate('window.renderer.drawCalls');
+console.log(`  combat draw calls: ${combatDrawCalls}`);
+
+// Removing a live threat should leave its render model behind long enough to
+// topple instead of popping out on the damage frame.
+await pose(`(g) => {
+  g.threats = g.threats.filter((t) => t.id !== 9000);
+}`);
+await shoot('09b-threat-death', 220);
+
+// The HUD's debug skip, driven through the real button: it should stock the
+// store, walk a crew into the yard and drop the run into the apocalypse. Also
+// the cleanest look at the compound — gate, rails and berm all face the way a
+// built perimeter should.
+await scroll(1);
+await pose(`(g) => {
+  g.phase = 'prep';
+  g.prepRemaining = 90;
+  g.threats = [];
+  g.store.food = 0;
+  g.store.scrap = 0;
+  g.store.meds = 0;
+  g.player.pos.x = g.base.pos.x + 110;
+  g.player.pos.y = g.base.pos.y + 30;
+  g.survivors.forEach((s) => { s.status = 'waiting'; });
+}`);
+await page.click('#debug-advance-btn');
+// Long enough for the new crew to walk out from under the watchtower to the
+// spots they hold inside the perimeter.
+await wait(2600);
+const debugState = (await page.evaluate(`(() => {
+  const g = window.game;
+  return {
+    phase: g.phase,
+    home: g.survivors.filter((s) => s.status === 'home').length,
+    scrap: g.store.scrap,
+  };
+})()`)) as { phase: string; home: number; scrap: number };
+if (debugState.phase !== 'apocalypse' || debugState.home < 3 || debugState.scrap < 1) {
+  problems.push(`[debug-skip] ${JSON.stringify(debugState)}`);
+}
+await shoot('10-debug-skip');
 
 await browser.close();
 await server.close();

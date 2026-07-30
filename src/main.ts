@@ -2,7 +2,7 @@ import './style.css';
 
 import { getMode } from './content/modes';
 import { Input } from './core/input';
-import { resetGameSystems, updateGame } from './game/game';
+import { debugFastForward, resetGameSystems, updateGame } from './game/game';
 import { createGame } from './game/state';
 import { resetBaseSystem } from './game/systems/base';
 import type { GameState, Setup } from './game/types';
@@ -34,6 +34,9 @@ const hud = new Hud({
   },
   onTogglePause: () => {
     paused = !paused;
+  },
+  onDebugAdvance: () => {
+    if (state) debugFastForward(state);
   },
 });
 

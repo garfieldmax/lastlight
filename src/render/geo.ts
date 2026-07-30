@@ -95,10 +95,11 @@ export function lumpySphere(radius: number, seed: number, amount: number): THREE
  * disposes the inputs.
  */
 export function mergeParts(parts: Part[], keepUv = false): THREE.BufferGeometry {
-  const flat = parts.map((p) => ({
-    geo: p.geo.index ? p.geo.toNonIndexed() : p.geo,
-    color: new THREE.Color(p.color),
-  }));
+  const flat = parts.map((p) => {
+    const geo = p.geo.index ? p.geo.toNonIndexed() : p.geo;
+    if (geo !== p.geo) p.geo.dispose();
+    return { geo, color: new THREE.Color(p.color) };
+  });
   const total = flat.reduce((sum, p) => sum + p.geo.getAttribute('position').count, 0);
 
   const positions = new Float32Array(total * 3);
