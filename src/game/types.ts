@@ -1,0 +1,125 @@
+import type { LocationId } from '../content/locations';
+import type { ModeId, Species, ThreatKind } from '../content/modes';
+import type { Vec } from '../core/math';
+
+export const Tile = {
+  Grass: 0,
+  Road: 1,
+  Tree: 2,
+  Water: 3,
+  Floor: 4,
+  Wall: 5,
+} as const;
+
+export type TileId = (typeof Tile)[keyof typeof Tile];
+
+export type Phase = 'prep' | 'apocalypse' | 'over';
+
+export type ResourceId = 'food' | 'scrap' | 'meds';
+
+export type Resources = Record<ResourceId, number>;
+
+export type JobId = 'forager' | 'builder' | 'guard';
+
+export interface Building {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  isBase: boolean;
+}
+
+export interface Container {
+  id: number;
+  pos: Vec;
+  kind: ResourceId;
+  amount: number;
+  searched: boolean;
+}
+
+export interface Survivor {
+  id: number;
+  name: string;
+  pos: Vec;
+  hp: number;
+  /** `waiting` = still out in the world, `following` = escorted, `home` = in the base. */
+  status: 'waiting' | 'following' | 'home';
+  job: JobId;
+}
+
+export interface Threat {
+  id: number;
+  kind: ThreatKind;
+  pos: Vec;
+  hp: number;
+  attackTimer: number;
+  /** Rendered flash when damaged. */
+  hurtTimer: number;
+}
+
+export interface Base {
+  pos: Vec;
+  wallLevel: number;
+  wallHp: number;
+  wallMaxHp: number;
+}
+
+export interface Player {
+  pos: Vec;
+  hp: number;
+  maxHp: number;
+  species: Species;
+  /** What is currently in the backpack, not yet deposited. */
+  carrying: Resources;
+  attackTimer: number;
+  invulnTimer: number;
+  facing: Vec;
+  searchProgress: number;
+  searchTargetId: number | null;
+}
+
+export interface Setup {
+  mode: ModeId;
+  speciesId: string;
+  locationId: LocationId;
+  threatId: string;
+  seed: number;
+}
+
+export interface LogEntry {
+  text: string;
+  tone: 'info' | 'good' | 'bad';
+  at: number;
+}
+
+export interface GameState {
+  setup: Setup;
+  phase: Phase;
+  /** Seconds elapsed since the run started. */
+  elapsed: number;
+  /** Seconds remaining in the prep phase; 0 once the apocalypse starts. */
+  prepRemaining: number;
+  /** 0..1 through the current day/night cycle. */
+  dayProgress: number;
+  night: boolean;
+  nightsSurvived: number;
+  /** Set when a night wave has already been spawned for the current night. */
+  waveSpawned: boolean;
+
+  tiles: Uint8Array;
+  buildings: Building[];
+  containers: Container[];
+
+  player: Player;
+  base: Base;
+  store: Resources;
+  survivors: Survivor[];
+  threats: Threat[];
+
+  log: LogEntry[];
+  gameOverReason: string | null;
+  starving: boolean;
+  nextId: number;
+  /** Context-sensitive action hint for the HUD, recomputed every frame. */
+  prompt: string | null;
+}

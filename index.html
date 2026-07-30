@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Lastlight — prototype</title>
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game"></canvas>
+
+      <div id="hud" hidden>
+        <div class="hud-top">
+          <div class="clock">
+            <span id="phase-label">PREP</span>
+            <strong id="clock-value">10:00</strong>
+          </div>
+          <div class="stats">
+            <span class="stat food">Food <b id="stat-food">0</b><i id="stat-runway"></i></span>
+            <span class="stat scrap">Scrap <b id="stat-scrap">0</b></span>
+            <span class="stat meds">Meds <b id="stat-meds">0</b></span>
+            <span class="stat people">Base <b id="stat-people">0</b></span>
+            <span class="stat wall">Wall <b id="stat-wall">L1</b></span>
+          </div>
+        </div>
+
+        <div class="hud-left">
+          <div class="bar hp"><span id="hp-fill"></span><label id="hp-label">100</label></div>
+          <div class="bar carry"><span id="carry-fill"></span><label id="carry-label">0 / 40</label></div>
+          <div id="jobs"></div>
+        </div>
+
+        <div id="log"></div>
+        <div id="prompt"></div>
+      </div>
+
+      <div id="menu"></div>
+
+      <div id="gameover" hidden>
+        <h1>It ended</h1>
+        <p id="gameover-reason"></p>
+        <p id="gameover-stats"></p>
+        <button id="restart">Try again</button>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
