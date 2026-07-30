@@ -1,20 +1,26 @@
 import * as THREE from 'three';
-import type { Appearance } from './appearance';
+import type { Appearance, Pattern, WingStyle } from './appearance';
 
 /**
  * Everything is boxes. One model builder is shared by the character creator
  * preview and the in-world characters, so what you make is what you play.
- * Units are tiles: a default adult is ~1.7 tall.
+ * Units are tiles: a default adult is ~1.7 tall. Models face +Z.
  */
 export interface Avatar {
   root: THREE.Group;
-  /** Hip/shoulder pivots, swung by `animateAvatar`. */
+  /** Limb pivots, swung by `animateAvatar`. On four-legged bodies the "arms" are the front legs. */
   legL: THREE.Group;
   legR: THREE.Group;
   armL: THREE.Group;
   armR: THREE.Group;
   body: THREE.Group;
+  wingL: THREE.Group | null;
+  wingR: THREE.Group | null;
+  /** Height the body floats at. Non-zero for the flyers. */
+  hover: number;
 }
+
+const HOVER: Record<string, number> = { cat: 0.3, fairy: 0.5 };
 
 function mat(color: string): THREE.MeshLambertMaterial {
   return new THREE.MeshLambertMaterial({ color });
@@ -35,37 +41,65 @@ function box(
   return mesh;
 }
 
+function cone(r: number, h: number, material: THREE.Material, x = 0, y = 0, z = 0): THREE.Mesh {
+  const mesh = new THREE.Mesh(new THREE.ConeGeometry(r, h, 5), material);
+  mesh.position.set(x, y, z);
+  mesh.castShadow = true;
+  return mesh;
+}
+
 /** A limb that rotates about its top end. */
-function limb(w: number, h: number, d: number, material: THREE.Material, pivotY: number, x: number): THREE.Group {
+function limb(
+  w: number,
+  h: number,
+  d: number,
+  material: THREE.Material,
+  pivot: { x: number; y: number; z?: number },
+): THREE.Group {
   const g = new THREE.Group();
-  g.position.set(x, pivotY, 0);
+  g.position.set(pivot.x, pivot.y, pivot.z ?? 0);
   g.add(box(w, h, d, material, 0, -h / 2, 0));
   return g;
 }
 
 export function buildAvatar(a: Appearance): Avatar {
+  const avatar =
+    a.kind === 'cat'
+      ? buildCat(a)
+      : a.kind === 'fairy'
+        ? buildFairy(a)
+        : a.kind === 'dragon'
+          ? buildDragon(a)
+          : buildHuman(a);
+
+  avatar.hover = HOVER[a.kind] ?? 0;
+  avatar.body.position.y = avatar.hover;
+  avatar.root.scale.set(a.build, a.height, a.build);
+  return avatar;
+}
+
+// -------------------------------------------------------------------- people
+
+function buildHuman(a: Appearance): Avatar {
   const skin = mat(a.skin);
   const shirt = mat(a.shirt);
   const pants = mat(a.pants);
   const shoes = mat(a.shoes);
-  const hairMat = mat(a.hairColor);
-  const eyeMat = mat(a.eyes);
-  const accMat = mat(a.accessoryColor);
 
   const root = new THREE.Group();
   const body = new THREE.Group();
   root.add(body);
 
-  const legL = limb(0.17, 0.62, 0.19, pants, 0.7, -0.13);
-  const legR = limb(0.17, 0.62, 0.19, pants, 0.7, 0.13);
+  const legL = limb(0.17, 0.62, 0.19, pants, { x: -0.13, y: 0.7 });
+  const legR = limb(0.17, 0.62, 0.19, pants, { x: 0.13, y: 0.7 });
   legL.add(box(0.19, 0.1, 0.26, shoes, 0, -0.65, 0.03));
   legR.add(box(0.19, 0.1, 0.26, shoes, 0, -0.65, 0.03));
   body.add(legL, legR);
 
   body.add(box(0.46, 0.55, 0.27, shirt, 0, 0.98, 0));
 
-  const armL = limb(0.14, 0.52, 0.16, shirt, 1.2, -0.3);
-  const armR = limb(0.14, 0.52, 0.16, shirt, 1.2, 0.3);
+  const armL = limb(0.14, 0.52, 0.16, shirt, { x: -0.3, y: 1.2 });
+  const armR = limb(0.14, 0.52, 0.16, shirt, { x: 0.3, y: 1.2 });
   armL.add(box(0.15, 0.13, 0.17, skin, 0, -0.56, 0));
   armR.add(box(0.15, 0.13, 0.17, skin, 0, -0.56, 0));
   body.add(armL, armR);
@@ -73,19 +107,187 @@ export function buildAvatar(a: Appearance): Avatar {
   body.add(box(0.14, 0.1, 0.18, skin, 0, 1.29, 0)); // neck
   const headY = 1.52;
   body.add(box(0.34, 0.34, 0.32, skin, 0, headY, 0));
+  addEyes(body, a, headY, 0.165, 0.08);
+  addHair(body, a, headY);
+  addAccessory(body, a, headY, 1.02);
 
-  // Eyes on the +Z face; the model faces +Z.
-  body.add(box(0.06, 0.06, 0.02, eyeMat, -0.08, headY + 0.03, 0.165));
-  body.add(box(0.06, 0.06, 0.02, eyeMat, 0.08, headY + 0.03, 0.165));
-
-  addHair(body, a, hairMat, headY);
-  addAccessory(body, a, accMat, headY);
-
-  root.scale.set(a.build, a.height, a.build);
-  return { root, legL, legR, armL, armR, body };
+  return { root, body, legL, legR, armL, armR, wingL: null, wingR: null, hover: 0 };
 }
 
-function addHair(body: THREE.Group, a: Appearance, hair: THREE.Material, headY: number): void {
+// --------------------------------------------------------------------- fairy
+
+function buildFairy(a: Appearance): Avatar {
+  const skin = mat(a.skin);
+  const dress = mat(a.shirt);
+  const shoes = mat(a.shoes);
+
+  const root = new THREE.Group();
+  const body = new THREE.Group();
+  body.scale.setScalar(0.74);
+  root.add(body);
+
+  const legL = limb(0.12, 0.5, 0.13, skin, { x: -0.1, y: 0.62 });
+  const legR = limb(0.12, 0.5, 0.13, skin, { x: 0.1, y: 0.62 });
+  legL.add(box(0.14, 0.08, 0.2, shoes, 0, -0.53, 0.02));
+  legR.add(box(0.14, 0.08, 0.2, shoes, 0, -0.53, 0.02));
+  body.add(legL, legR);
+
+  // Bodice plus a flared skirt.
+  body.add(box(0.34, 0.4, 0.22, dress, 0, 0.86, 0));
+  const skirt = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.36, 0.34, 10), dress);
+  skirt.position.y = 0.63;
+  skirt.castShadow = true;
+  body.add(skirt);
+
+  const armL = limb(0.1, 0.44, 0.11, skin, { x: -0.22, y: 1.02 });
+  const armR = limb(0.1, 0.44, 0.11, skin, { x: 0.22, y: 1.02 });
+  body.add(armL, armR);
+
+  const headY = 1.32;
+  body.add(box(0.12, 0.09, 0.14, skin, 0, 1.13, 0));
+  body.add(box(0.32, 0.32, 0.3, skin, 0, headY, 0));
+  addEyes(body, a, headY, 0.155, 0.075);
+  addHair(body, a, headY);
+  addAccessory(body, a, headY, 0.9);
+
+  const { left, right } = buildWings(a.wings, a.wingColor, 0.9);
+  left.position.set(-0.07, 1.0, -0.14);
+  right.position.set(0.07, 1.0, -0.14);
+  body.add(left, right);
+
+  return { root, body, legL, legR, armL, armR, wingL: left, wingR: right, hover: 0 };
+}
+
+// ----------------------------------------------------------------------- cat
+
+function buildCat(a: Appearance): Avatar {
+  const fur = mat(a.skin);
+  const marks = mat(a.hairColor);
+  const collar = mat(a.shirt);
+
+  const root = new THREE.Group();
+  const body = new THREE.Group();
+  root.add(body);
+
+  body.add(box(0.34, 0.3, 0.62, fur, 0, 0.5, -0.02));
+
+  // Front legs stand in for arms so the shared walk cycle gives a diagonal gait.
+  const armL = limb(0.11, 0.36, 0.12, fur, { x: -0.12, y: 0.4, z: 0.2 });
+  const armR = limb(0.11, 0.36, 0.12, fur, { x: 0.12, y: 0.4, z: 0.2 });
+  const legL = limb(0.12, 0.36, 0.13, fur, { x: -0.12, y: 0.4, z: -0.22 });
+  const legR = limb(0.12, 0.36, 0.13, fur, { x: 0.12, y: 0.4, z: -0.22 });
+  body.add(armL, armR, legL, legR);
+
+  const headY = 0.66;
+  body.add(box(0.3, 0.28, 0.28, fur, 0, headY, 0.4));
+  body.add(box(0.15, 0.1, 0.1, mat(lighten(a.skin, 0.18)), 0, headY - 0.06, 0.56));
+  body.add(box(0.04, 0.03, 0.03, mat('#e08a9a'), 0, headY - 0.02, 0.6)); // nose
+  body.add(cone(0.08, 0.16, fur, -0.1, headY + 0.2, 0.4));
+  body.add(cone(0.08, 0.16, fur, 0.1, headY + 0.2, 0.4));
+  addEyes(body, a, headY + 0.02, 0.545, 0.08, 0.07);
+
+  body.add(box(0.32, 0.07, 0.14, collar, 0, headY - 0.14, 0.26));
+
+  // Tail: three segments curling up and back.
+  const tail = new THREE.Group();
+  tail.position.set(0, 0.56, -0.32);
+  tail.add(box(0.09, 0.09, 0.2, fur, 0, 0.04, -0.09));
+  tail.add(box(0.08, 0.18, 0.08, fur, 0, 0.16, -0.18));
+  tail.add(box(0.08, 0.08, 0.16, fur, 0, 0.27, -0.24));
+  body.add(tail);
+
+  addPattern(body, a.pattern, marks, 'cat');
+
+  const { left, right } = buildWings(a.wings, a.wingColor, 0.95);
+  left.position.set(-0.09, 0.68, -0.05);
+  right.position.set(0.09, 0.68, -0.05);
+  body.add(left, right);
+
+  addAccessory(body, a, headY, 0.55);
+
+  return { root, body, legL, legR, armL, armR, wingL: left, wingR: right, hover: 0 };
+}
+
+// -------------------------------------------------------------------- dragon
+
+function buildDragon(a: Appearance): Avatar {
+  const scales = mat(a.skin);
+  const marks = mat(a.hairColor);
+  const belly = mat(a.shirt);
+  const horn = mat(lighten(a.skin, -0.3));
+
+  const root = new THREE.Group();
+  const body = new THREE.Group();
+  root.add(body);
+
+  const legL = limb(0.2, 0.44, 0.24, scales, { x: -0.16, y: 0.52 });
+  const legR = limb(0.2, 0.44, 0.24, scales, { x: 0.16, y: 0.52 });
+  legL.add(box(0.24, 0.1, 0.3, scales, 0, -0.47, 0.05));
+  legR.add(box(0.24, 0.1, 0.3, scales, 0, -0.47, 0.05));
+  body.add(legL, legR);
+
+  body.add(box(0.5, 0.52, 0.44, scales, 0, 0.82, 0));
+  body.add(box(0.3, 0.38, 0.06, belly, 0, 0.8, 0.23));
+
+  const armL = limb(0.13, 0.32, 0.14, scales, { x: -0.3, y: 1.0 });
+  const armR = limb(0.13, 0.32, 0.14, scales, { x: 0.3, y: 1.0 });
+  body.add(armL, armR);
+
+  const headY = 1.3;
+  body.add(box(0.36, 0.32, 0.36, scales, 0, headY, 0.06));
+  body.add(box(0.22, 0.18, 0.22, scales, 0, headY - 0.05, 0.31));
+  body.add(box(0.05, 0.04, 0.04, mat('#2c2622'), -0.06, headY - 0.02, 0.42));
+  body.add(box(0.05, 0.04, 0.04, mat('#2c2622'), 0.06, headY - 0.02, 0.42));
+  addEyes(body, a, headY + 0.05, 0.245, 0.1, 0.075);
+
+  const hornL = cone(0.06, 0.24, horn, -0.11, headY + 0.24, -0.02);
+  const hornR = cone(0.06, 0.24, horn, 0.11, headY + 0.24, -0.02);
+  hornL.rotation.x = 0.5;
+  hornR.rotation.x = 0.5;
+  body.add(hornL, hornR);
+
+  // Spines down the back, then a tail that tapers away.
+  for (let i = 0; i < 3; i++) {
+    body.add(cone(0.05, 0.16, horn, 0, 1.1 - i * 0.02, -0.06 - i * 0.13));
+  }
+  const tail = new THREE.Group();
+  tail.position.set(0, 0.74, -0.24);
+  tail.add(box(0.2, 0.2, 0.24, scales, 0, -0.02, -0.12));
+  tail.add(box(0.15, 0.15, 0.22, scales, 0, -0.08, -0.32));
+  tail.add(box(0.1, 0.1, 0.2, scales, 0, -0.15, -0.5));
+  tail.add(cone(0.09, 0.16, horn, 0, -0.15, -0.64));
+  body.add(tail);
+
+  addPattern(body, a.pattern, marks, 'dragon');
+
+  // Hatchling wings: present, but far too small to lift anything.
+  const { left, right } = buildWings(a.wings, a.wingColor, 0.8);
+  left.position.set(-0.12, 1.02, -0.2);
+  right.position.set(0.12, 1.02, -0.2);
+  body.add(left, right);
+
+  addAccessory(body, a, headY, 0.86);
+
+  return { root, body, legL, legR, armL, armR, wingL: left, wingR: right, hover: 0 };
+}
+
+// ------------------------------------------------------------------- pieces
+
+function addEyes(
+  body: THREE.Group,
+  a: Appearance,
+  y: number,
+  z: number,
+  spread: number,
+  size = 0.06,
+): void {
+  const eye = mat(a.eyes);
+  body.add(box(size, size, 0.02, eye, -spread, y + 0.03, z));
+  body.add(box(size, size, 0.02, eye, spread, y + 0.03, z));
+}
+
+function addHair(body: THREE.Group, a: Appearance, headY: number): void {
+  const hair = mat(a.hairColor);
   const top = headY + 0.18;
   switch (a.hair) {
     case 'bald':
@@ -112,6 +314,7 @@ function addHair(body: THREE.Group, a: Appearance, hair: THREE.Material, headY: 
       ] as const) {
         const puff = new THREE.Mesh(new THREE.SphereGeometry(0.13, 8, 6), hair);
         puff.position.set(x, top + 0.03, z);
+        puff.castShadow = true;
         body.add(puff);
       }
       break;
@@ -122,30 +325,141 @@ function addHair(body: THREE.Group, a: Appearance, hair: THREE.Material, headY: 
   }
 }
 
-function addAccessory(body: THREE.Group, a: Appearance, acc: THREE.Material, headY: number): void {
+/** `torsoY` is where a backpack or scarf should sit on this body. */
+function addAccessory(body: THREE.Group, a: Appearance, headY: number, torsoY: number): void {
+  const acc = mat(a.accessoryColor);
+  const front = a.kind === 'cat' ? 0.4 : 0;
   switch (a.accessory) {
     case 'none':
       break;
     case 'cap':
-      body.add(box(0.38, 0.12, 0.36, acc, 0, headY + 0.23, 0));
-      body.add(box(0.36, 0.04, 0.18, acc, 0, headY + 0.17, 0.24));
+      body.add(box(0.38, 0.12, 0.36, acc, 0, headY + 0.23, front));
+      body.add(box(0.36, 0.04, 0.18, acc, 0, headY + 0.17, front + 0.24));
       break;
     case 'glasses':
-      body.add(box(0.11, 0.09, 0.02, acc, -0.08, headY + 0.03, 0.18));
-      body.add(box(0.11, 0.09, 0.02, acc, 0.08, headY + 0.03, 0.18));
-      body.add(box(0.06, 0.02, 0.02, acc, 0, headY + 0.03, 0.18));
+      body.add(box(0.11, 0.09, 0.02, acc, -0.08, headY + 0.03, front + 0.18));
+      body.add(box(0.11, 0.09, 0.02, acc, 0.08, headY + 0.03, front + 0.18));
+      body.add(box(0.06, 0.02, 0.02, acc, 0, headY + 0.03, front + 0.18));
       break;
     case 'headband':
-      body.add(box(0.36, 0.07, 0.34, acc, 0, headY + 0.13, 0));
+      body.add(box(0.36, 0.07, 0.34, acc, 0, headY + 0.13, front));
       break;
     case 'backpack':
-      body.add(box(0.32, 0.36, 0.16, acc, 0, 1.02, -0.21));
+      body.add(box(0.32, 0.36, 0.16, acc, 0, torsoY, a.kind === 'cat' ? -0.34 : -0.24));
       break;
     case 'scarf':
-      body.add(box(0.38, 0.1, 0.3, acc, 0, 1.27, 0));
-      body.add(box(0.12, 0.28, 0.06, acc, 0.08, 1.12, 0.16));
+      body.add(box(0.38, 0.1, 0.3, acc, 0, headY - 0.22, front * 0.7));
+      body.add(box(0.12, 0.28, 0.06, acc, 0.08, headY - 0.38, front * 0.7 + 0.14));
       break;
   }
+}
+
+function addPattern(
+  body: THREE.Group,
+  pattern: Pattern,
+  marks: THREE.Material,
+  kind: 'cat' | 'dragon',
+): void {
+  const onCat = kind === 'cat';
+  switch (pattern) {
+    case 'solid':
+      break;
+    case 'tabby':
+      for (const z of [-0.2, -0.04, 0.12]) {
+        body.add(box(0.36, 0.06, 0.07, marks, 0, onCat ? 0.65 : 1.09, z));
+      }
+      break;
+    case 'patches':
+      if (onCat) {
+        body.add(box(0.36, 0.16, 0.2, marks, 0, 0.56, -0.16));
+        body.add(box(0.2, 0.2, 0.1, marks, 0.1, 0.68, 0.44));
+      } else {
+        body.add(box(0.52, 0.2, 0.2, marks, 0, 0.92, -0.12));
+        body.add(box(0.2, 0.18, 0.2, marks, -0.12, 1.36, 0.08));
+      }
+      break;
+    case 'tuxedo':
+      body.add(box(0.2, 0.22, 0.14, marks, 0, 0.5, onCat ? 0.28 : 0.22));
+      body.add(box(0.13, 0.12, 0.13, marks, -0.12, 0.06, onCat ? 0.2 : 0));
+      body.add(box(0.13, 0.12, 0.13, marks, 0.12, 0.06, onCat ? 0.2 : 0));
+      break;
+    case 'spots':
+      for (const [x, y, z] of [
+        [0.2, 0.95, -0.1], [-0.18, 0.86, 0.06], [0.14, 0.72, 0.12], [-0.2, 1.0, -0.16],
+      ] as const) {
+        body.add(box(0.11, 0.11, 0.11, marks, x, onCat ? y - 0.35 : y, z));
+      }
+      break;
+  }
+}
+
+function buildWings(
+  style: WingStyle,
+  color: string,
+  scale: number,
+): { left: THREE.Group; right: THREE.Group } {
+  const material = new THREE.MeshLambertMaterial({
+    color,
+    transparent: true,
+    opacity: style === 'bat' ? 0.95 : 0.78,
+    side: THREE.DoubleSide,
+  });
+
+  const makeSide = (dir: 1 | -1): THREE.Group => {
+    const g = new THREE.Group();
+    const parts: THREE.Mesh[] = [];
+
+    if (style === 'butterfly') {
+      const upper = new THREE.Mesh(new THREE.CircleGeometry(0.32, 12), material);
+      upper.position.set(dir * 0.3, 0.16, 0);
+      upper.scale.set(1, 1.15, 1);
+      const lower = new THREE.Mesh(new THREE.CircleGeometry(0.22, 12), material);
+      lower.position.set(dir * 0.24, -0.18, 0);
+      parts.push(upper, lower);
+    } else if (style === 'dragonfly') {
+      for (const [i, y] of [0.12, -0.1].entries()) {
+        const w = new THREE.Mesh(new THREE.CircleGeometry(0.3, 10), material);
+        w.position.set(dir * (0.34 + i * 0.04), y, 0);
+        w.scale.set(1.25, 0.34, 1);
+        parts.push(w);
+      }
+    } else if (style === 'feather') {
+      for (let i = 0; i < 3; i++) {
+        const f = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.1, 0.03), material);
+        f.position.set(dir * (0.2 + i * 0.06), 0.14 - i * 0.13, -i * 0.02);
+        f.rotation.z = dir * (0.35 - i * 0.25);
+        parts.push(f);
+      }
+    } else {
+      // Bat: a membrane with two visible finger bones.
+      const membrane = new THREE.Mesh(new THREE.CircleGeometry(0.32, 8), material);
+      membrane.position.set(dir * 0.28, 0.02, 0);
+      membrane.scale.set(1.1, 0.9, 1);
+      parts.push(membrane);
+      for (let i = 0; i < 2; i++) {
+        const bone = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.035, 0.035), material);
+        bone.position.set(dir * 0.24, 0.1 - i * 0.16, 0.01);
+        bone.rotation.z = dir * (0.3 - i * 0.4);
+        parts.push(bone);
+      }
+    }
+
+    for (const p of parts) g.add(p);
+    g.scale.setScalar(scale);
+    return g;
+  };
+
+  return { left: makeSide(-1), right: makeSide(1) };
+}
+
+/** Nudge a hex colour lighter (positive) or darker (negative). */
+function lighten(hex: string, amount: number): string {
+  const c = new THREE.Color(hex);
+  const target = amount >= 0 ? 1 : 0;
+  c.r += (target - c.r) * Math.abs(amount);
+  c.g += (target - c.g) * Math.abs(amount);
+  c.b += (target - c.b) * Math.abs(amount);
+  return `#${c.getHexString()}`;
 }
 
 /** `phase` advances while moving; 0 leaves the avatar standing still. */
@@ -155,7 +469,15 @@ export function animateAvatar(avatar: Avatar, phase: number, moving: boolean): v
   avatar.legR.rotation.x = -swing;
   avatar.armL.rotation.x = -swing * 0.8;
   avatar.armR.rotation.x = swing * 0.8;
-  avatar.body.position.y = moving ? Math.abs(Math.sin(phase)) * 0.04 : 0;
+
+  // Flyers idle-hover; wings beat harder when moving.
+  const beat = Math.sin(phase * (moving ? 3 : 1.6));
+  if (avatar.wingL && avatar.wingR) {
+    avatar.wingL.rotation.z = -beat * (moving ? 0.55 : 0.25);
+    avatar.wingR.rotation.z = beat * (moving ? 0.55 : 0.25);
+  }
+  const bob = avatar.hover > 0 ? beat * 0.06 : moving ? Math.abs(Math.sin(phase)) * 0.04 : 0;
+  avatar.body.position.y = avatar.hover + bob;
 }
 
 export function disposeAvatar(avatar: Avatar): void {

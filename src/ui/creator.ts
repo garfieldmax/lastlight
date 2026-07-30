@@ -1,17 +1,24 @@
-import type { Mode } from '../content/modes';
+import type { BodyKind, Mode } from '../content/modes';
 import { Rng } from '../core/rng';
 import {
   ACCESSORIES,
   CLOTHING_COLORS,
+  CREATURE_COLORS,
   EYE_COLORS,
   HAIR_COLORS,
   HAIR_STYLES,
+  PATTERNS,
   SKIN_TONES,
+  WING_COLORS,
+  WING_STYLES,
+  adaptToKind,
   defaultAppearance,
   randomAppearance,
   type Accessory,
   type Appearance,
   type HairStyle,
+  type Pattern,
+  type WingStyle,
 } from '../render/appearance';
 import { AvatarPreview } from '../render/preview';
 
@@ -25,6 +32,17 @@ export interface CreatorHandle {
   close(): void;
 }
 
+type SectionId =
+  | 'skin' | 'hair' | 'markings' | 'eyes' | 'shirt' | 'pants' | 'wings' | 'extra' | 'size';
+
+/** Which option groups each body shows, and what they are called on that body. */
+const SECTIONS: Record<BodyKind, Partial<Record<SectionId, string>>> = {
+  human: { skin: 'Skin', hair: 'Hair', eyes: 'Eyes', shirt: 'Top', pants: 'Bottoms', extra: 'Extra', size: 'Size' },
+  fairy: { skin: 'Skin', hair: 'Hair', eyes: 'Eyes', shirt: 'Dress', wings: 'Wings', extra: 'Extra', size: 'Size' },
+  cat: { skin: 'Fur', markings: 'Markings', eyes: 'Eyes', shirt: 'Collar', wings: 'Wings', extra: 'Extra', size: 'Size' },
+  dragon: { skin: 'Scales', markings: 'Markings', eyes: 'Eyes', shirt: 'Belly', wings: 'Little wings', extra: 'Extra', size: 'Size' },
+};
+
 const RANDOM_NAMES = ['Wren', 'Juno', 'Pip', 'Sable', 'Momo', 'Fern', 'Rue', 'Kit', 'Bee', 'Ash'];
 
 export function mountCreator(
@@ -37,8 +55,8 @@ export function mountCreator(
   let mode: Mode | null = null;
   let preview: AvatarPreview | null = null;
 
-  const swatches = (key: keyof Appearance, colors: readonly string[]): string =>
-    `<div class="swatches">${colors
+  const swatches = (key: keyof Appearance, colors: readonly string[], palette?: string): string =>
+    `<div class="swatches"${palette ? ` data-palette="${palette}"` : ''}>${colors
       .map(
         (c) =>
           `<button class="swatch" data-key="${key}" data-value="${c}" style="--sw:${c}" title="${c}"></button>`,
@@ -49,6 +67,9 @@ export function mountCreator(
     `<div class="chips">${items
       .map((i) => `<button class="chip" data-key="${key}" data-value="${i.id}">${i.label}</button>`)
       .join('')}</div>`;
+
+  const section = (id: SectionId, inner: string): string =>
+    `<section data-section="${id}"><h2></h2>${inner}</section>`;
 
   const build = (): void => {
     const bodies = mode?.species ?? [];
@@ -74,47 +95,39 @@ export function mountCreator(
           </div>
 
           <div class="options-pane">
-            <section>
+            <section data-section="body">
               <h2>Body</h2>
               <div class="chips">
                 ${bodies
                   .map(
                     (s) =>
                       `<button class="chip wide" data-key="species" data-value="${s.id}">
-                         <b>${s.name}</b><small>spd ×${s.speed} · carry ×${s.carry} · dmg ×${s.might}</small>
+                         <b>${s.name}</b>
+                         <small>spd ×${s.speed} · carry ×${s.carry} · dmg ×${s.might}</small>
+                         ${s.trait ? `<small class="trait">${s.trait}</small>` : ''}
                        </button>`,
                   )
                   .join('')}
               </div>
             </section>
 
-            <section><h2>Skin</h2>${swatches('skin', SKIN_TONES)}</section>
-
-            <section>
-              <h2>Hair</h2>
-              ${chips('hair', HAIR_STYLES)}
-              ${swatches('hairColor', HAIR_COLORS)}
-            </section>
-
-            <section><h2>Eyes</h2>${swatches('eyes', EYE_COLORS)}</section>
-            <section><h2>Top</h2>${swatches('shirt', CLOTHING_COLORS)}</section>
-            <section><h2>Bottoms</h2>${swatches('pants', CLOTHING_COLORS)}</section>
-
-            <section>
-              <h2>Extra</h2>
-              ${chips('accessory', ACCESSORIES)}
-              ${swatches('accessoryColor', CLOTHING_COLORS)}
-            </section>
-
-            <section>
-              <h2>Size</h2>
-              <label class="slider"><span>Height</span>
-                <input type="range" data-slider="height" min="0.82" max="1.18" step="0.01" />
-              </label>
-              <label class="slider"><span>Build</span>
-                <input type="range" data-slider="build" min="0.82" max="1.25" step="0.01" />
-              </label>
-            </section>
+            ${section('skin', swatches('skin', SKIN_TONES, 'human') + swatches('skin', CREATURE_COLORS, 'creature'))}
+            ${section('hair', chips('hair', HAIR_STYLES) + swatches('hairColor', HAIR_COLORS))}
+            ${section('markings', chips('pattern', PATTERNS) + swatches('hairColor', HAIR_COLORS))}
+            ${section('eyes', swatches('eyes', EYE_COLORS))}
+            ${section('shirt', swatches('shirt', CLOTHING_COLORS))}
+            ${section('pants', swatches('pants', CLOTHING_COLORS))}
+            ${section('wings', chips('wings', WING_STYLES) + swatches('wingColor', WING_COLORS))}
+            ${section('extra', chips('accessory', ACCESSORIES) + swatches('accessoryColor', CLOTHING_COLORS))}
+            ${section(
+              'size',
+              `<label class="slider"><span>Height</span>
+                 <input type="range" data-slider="height" min="0.82" max="1.18" step="0.01" />
+               </label>
+               <label class="slider"><span>Build</span>
+                 <input type="range" data-slider="build" min="0.82" max="1.25" step="0.01" />
+               </label>`,
+            )}
           </div>
         </div>
 
@@ -131,7 +144,6 @@ export function mountCreator(
     preview.start();
 
     const nameInput = root.querySelector<HTMLInputElement>('#char-name')!;
-    nameInput.value = appearance.name;
     nameInput.addEventListener('input', () => {
       appearance.name = nameInput.value || 'Nameless';
     });
@@ -149,12 +161,16 @@ export function mountCreator(
       if (!btn) return;
       const key = btn.dataset.key!;
       const value = btn.dataset.value!;
-      if (key === 'species') speciesId = value;
-      else if (key === 'hair') appearance.hair = value as HairStyle;
-      else if (key === 'accessory') appearance.accessory = value as Accessory;
-      else (appearance as unknown as Record<string, string>)[key] = value;
-      syncSelections();
-      preview?.setAppearance(appearance);
+      if (key === 'species') selectSpecies(value);
+      else {
+        if (key === 'hair') appearance.hair = value as HairStyle;
+        else if (key === 'accessory') appearance.accessory = value as Accessory;
+        else if (key === 'pattern') appearance.pattern = value as Pattern;
+        else if (key === 'wings') appearance.wings = value as WingStyle;
+        else (appearance as unknown as Record<string, string>)[key] = value;
+        syncSelections();
+        preview?.setAppearance(appearance);
+      }
     });
 
     root.querySelectorAll<HTMLButtonElement>('[data-act]').forEach((btn) => {
@@ -168,14 +184,43 @@ export function mountCreator(
       });
     });
 
-    syncSelections();
+    applyKind();
     syncInputs();
+  };
+
+  const selectSpecies = (id: string): void => {
+    const species = mode?.species.find((s) => s.id === id);
+    if (!species) return;
+    speciesId = id;
+    appearance = adaptToKind(appearance, species.kind);
+    applyKind();
+    preview?.setAppearance(appearance);
+  };
+
+  /** Show only the option groups this body has, under this body's names. */
+  const applyKind = (): void => {
+    const wanted = SECTIONS[appearance.kind];
+    root.querySelectorAll<HTMLElement>('[data-section]').forEach((el) => {
+      const id = el.dataset.section as SectionId | 'body';
+      if (id === 'body') return;
+      const label = wanted[id];
+      el.hidden = !label;
+      const heading = el.querySelector('h2');
+      if (heading && label) heading.textContent = label;
+    });
+
+    const humanish = appearance.kind === 'human' || appearance.kind === 'fairy';
+    root.querySelectorAll<HTMLElement>('[data-palette]').forEach((el) => {
+      el.hidden = el.dataset.palette !== (humanish ? 'human' : 'creature');
+    });
+
+    syncSelections();
   };
 
   const randomize = (): void => {
     const rng = new Rng(Date.now() & 0xffffffff);
-    appearance = randomAppearance(rng, rng.pick(RANDOM_NAMES));
-    syncSelections();
+    appearance = randomAppearance(rng, rng.pick(RANDOM_NAMES), appearance.kind);
+    applyKind();
     syncInputs();
     preview?.setAppearance(appearance);
   };
@@ -202,14 +247,15 @@ export function mountCreator(
   return {
     open(nextMode: Mode): void {
       mode = nextMode;
-      if (!nextMode.species.some((s) => s.id === speciesId)) {
-        speciesId = nextMode.species[0]?.id ?? '';
-      }
+      const species =
+        nextMode.species.find((s) => s.id === speciesId) ?? nextMode.species[0];
+      speciesId = species?.id ?? '';
+      if (species) appearance = adaptToKind(appearance, species.kind);
       root.hidden = false;
       build();
     },
     close(): void {
-      preview?.stop();
+      preview?.dispose();
       preview = null;
       root.hidden = true;
       root.innerHTML = '';

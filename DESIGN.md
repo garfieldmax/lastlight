@@ -46,17 +46,35 @@ so if it ever grows teeth (traits tied to looks) it should move to `content/`.
 ## Character creator
 
 The creator is the feature the game is actually for, so it gets more surface than
-the rest of the prototype: body type, skin, hair style and colour, eyes, top,
-bottoms, extras with their own colour, height and build, name, turntable, walk
-toggle, randomiser.
+the rest of the prototype.
 
 `buildAvatar` in `src/render/avatar.ts` is the single source of truth — the
 preview and the in-world character call it with the same data. Never fork it for
 the preview, or the preview starts lying.
 
-Room to grow it without touching gameplay: more hair styles and extras (both are
-just entries in a list plus a few boxes), patterned tops, face options, and
-saving favourite characters to `localStorage`.
+**Bodies are content, not code.** A `Species` in `src/content/modes.ts` carries a
+`kind` (`human` / `cat` / `fairy` / `dragon`), which picks the model, plus its
+stat multipliers. `Appearance` has one flat set of fields shared by every body,
+and each body reinterprets a few of them: `shirt` is a top, a dress, a collar or
+a belly; `hairColor` is hair on people and fairies, markings on cats and dragons.
+This is why adding a body did not grow the type.
+
+`SECTIONS` in `src/ui/creator.ts` decides which option groups a body shows and
+what they are called. The creator DOM is built once and sections are hidden or
+relabelled — do not rebuild it on every change, because each rebuild would create
+another WebGL context for the preview and browsers cap those at about sixteen.
+
+Room to grow without touching gameplay: more hair styles, markings and extras
+(each is a list entry plus a few boxes), face options, and saving favourite
+characters to `localStorage`.
+
+## Flying
+
+Flyers (`Species.flies`) hover, cross trees and water, and are still stopped by
+building walls. It is one flag threaded into `isSolidAtPixel`, which is the whole
+traversal-mask idea in its smallest useful form. A mermaid would be the mirror of
+it — passable water, impassable land — and is the natural next use of the same
+flag rather than a new system.
 
 ## Known rough edges
 
@@ -81,8 +99,10 @@ saving favourite characters to `localStorage`.
    a "hold until dawn" bar. Right now you cannot tell how close you are to
    surviving the night.
 3. **More creator content.** Cheapest win in the whole project: each new hair
-   style or extra is a list entry plus a few boxes in `avatar.ts`, and no
-   gameplay is at risk. Saving favourite characters comes with it.
+   style, marking or extra is a list entry plus a few boxes in `avatar.ts`, and
+   no gameplay is at risk. Saving favourite characters comes with it. Another
+   body (bunny, wolf, robot) is roughly one `build*` function plus a species
+   entry.
 4. **Grid A\* pathfinding.** Required before the city map is worth building.
 5. **Animation pass.** Attack swing, a stagger when hit, an idle sway. The rig
    is already there — `Avatar` exposes the limb pivots.
@@ -95,6 +115,11 @@ saving favourite characters to `localStorage`.
 
 ## Deliberately deferred
 
-Magical mode. Mermaids need water traversal and fairies need to ignore terrain,
-which means the movement system grows a traversal-mask concept. That is a real
-change and should not happen until the survival loop is settled.
+**Mermaid.** The model and the traversal flag are both easy now; the problem is
+the village has almost no water, so a mermaid would spend the whole run stranded.
+She needs a map built around water first — that is a location job, not a
+character job.
+
+**Threats that react to flyers.** Right now a hovering fairy is hit by ground
+melee exactly like anyone else. It works, but if flying becomes the obvious pick
+in playtests, the answer is a threat that can reach up, not nerfing the wings.

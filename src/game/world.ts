@@ -26,8 +26,11 @@ export function setTile(tiles: Uint8Array, tx: number, ty: number, v: number): v
   tiles[ty * CONFIG.mapW + tx] = v;
 }
 
-export function isSolidAtPixel(tiles: Uint8Array, x: number, y: number): boolean {
-  return SOLID.has(tileAt(tiles, Math.floor(x / CONFIG.tile), Math.floor(y / CONFIG.tile)));
+export function isSolidAtPixel(tiles: Uint8Array, x: number, y: number, flying = false): boolean {
+  const tile = tileAt(tiles, Math.floor(x / CONFIG.tile), Math.floor(y / CONFIG.tile));
+  // Flyers clear trees and water; a building wall still stops them.
+  if (flying) return tile === Tile.Wall;
+  return SOLID.has(tile);
 }
 
 /**
@@ -40,6 +43,7 @@ export function moveWithCollision(
   dx: number,
   dy: number,
   radius: number,
+  flying = false,
 ): void {
   const limitX = CONFIG.mapW * CONFIG.tile - radius - 1;
   const limitY = CONFIG.mapH * CONFIG.tile - radius - 1;
@@ -47,14 +51,20 @@ export function moveWithCollision(
   if (dx !== 0) {
     const nx = clamp(pos.x + dx, radius + 1, limitX);
     const edge = dx > 0 ? nx + radius : nx - radius;
-    if (!isSolidAtPixel(tiles, edge, pos.y - radius) && !isSolidAtPixel(tiles, edge, pos.y + radius)) {
+    if (
+      !isSolidAtPixel(tiles, edge, pos.y - radius, flying) &&
+      !isSolidAtPixel(tiles, edge, pos.y + radius, flying)
+    ) {
       pos.x = nx;
     }
   }
   if (dy !== 0) {
     const ny = clamp(pos.y + dy, radius + 1, limitY);
     const edge = dy > 0 ? ny + radius : ny - radius;
-    if (!isSolidAtPixel(tiles, pos.x - radius, edge) && !isSolidAtPixel(tiles, pos.x + radius, edge)) {
+    if (
+      !isSolidAtPixel(tiles, pos.x - radius, edge, flying) &&
+      !isSolidAtPixel(tiles, pos.x + radius, edge, flying)
+    ) {
       pos.y = ny;
     }
   }

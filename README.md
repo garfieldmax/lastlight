@@ -34,11 +34,33 @@ Then open http://localhost:5180.
 
 ## Character creator
 
-Before a run you build your character on a turntable: body type (which is also
-your stats), skin, hair style and colour, eye colour, top, bottoms, an extra
-(cap, glasses, headband, backpack, scarf) with its own colour, plus height and
-build sliders and a name. Drag the preview to spin them, "Walk" makes them walk
-on the spot, "Surprise me" rolls a random look.
+Before a run you build your character on a turntable. Drag the preview to spin
+them, "Walk" makes them walk on the spot, "Surprise me" rolls a random look.
+
+Six bodies, and the body you pick is also your stats:
+
+| Body | Plays like | Special |
+| --- | --- | --- |
+| Human | Balanced | — |
+| Runner | Fast, small pack, weak hit | — |
+| Hauler | Slow, huge pack, strong hit | — |
+| **Flying Cat** | Quick, small pack | Flies over trees and water |
+| **Fairy** | Fastest on the map, tiniest pack | Flies over trees and water |
+| **Dragonling** | Slow, big pack, hits hardest | Too heavy to fly — it's a hatchling |
+
+The options change with the body, because a cat has no trousers:
+
+- **Everyone** — eye colour, an extra (cap, glasses, headband, backpack, scarf)
+  with its own colour, height and build sliders, and a name.
+- **Human** — skin, hair style and colour, top, bottoms.
+- **Fairy** — skin, hair style and colour, dress, wing shape and colour.
+- **Flying Cat** — fur colour, markings (solid, stripes, patches, tuxedo,
+  spots) with their own colour, collar, wing shape and colour.
+- **Dragonling** — scale colour, markings, belly colour, wing shape and colour.
+
+Flying is real: flyers hover above the ground and cross trees and water that
+everyone else has to walk around. Building walls still stop them, so you still
+have to find the door.
 
 The preview and the in-game character are built by the same function
 (`src/render/avatar.ts`), so what you make is exactly what you play. Rescued

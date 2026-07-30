@@ -9,6 +9,7 @@ export interface ThreatModel {
 }
 
 const ZOMBIE_LOOK: Appearance = {
+  kind: 'human',
   name: 'zombie',
   skin: '#7fa05a',
   hair: 'short',
@@ -17,6 +18,9 @@ const ZOMBIE_LOOK: Appearance = {
   shirt: '#4d4a3c',
   pants: '#3a3830',
   shoes: '#2a251d',
+  pattern: 'solid',
+  wings: 'bat',
+  wingColor: '#2b3320',
   accessory: 'none',
   accessoryColor: '#000000',
   height: 1.02,

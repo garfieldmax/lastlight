@@ -21,7 +21,14 @@ export function updatePlayer(state: GameState, input: Input, dt: number): void {
   if (axis.x !== 0 || axis.y !== 0) {
     p.facing = axis;
     const speed = CONFIG.player.speed * p.species.speed;
-    moveWithCollision(state.tiles, p.pos, axis.x * speed * dt, axis.y * speed * dt, PLAYER_RADIUS);
+    moveWithCollision(
+      state.tiles,
+      p.pos,
+      axis.x * speed * dt,
+      axis.y * speed * dt,
+      PLAYER_RADIUS,
+      p.species.flies === true,
+    );
     // Moving cancels a search in progress.
     if (p.searchTargetId !== null) resetSearch(state);
   }

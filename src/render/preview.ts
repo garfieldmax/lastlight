@@ -108,6 +108,18 @@ export class AvatarPreview {
     this.running = false;
   }
 
+  /** Release the WebGL context; browsers only allow a handful at a time. */
+  dispose(): void {
+    this.stop();
+    if (this.avatar) {
+      this.scene.remove(this.avatar.root);
+      disposeAvatar(this.avatar);
+      this.avatar = null;
+    }
+    this.renderer.dispose();
+    this.renderer.forceContextLoss();
+  }
+
   private tick(dt: number): void {
     const w = this.canvas.clientWidth;
     const h = this.canvas.clientHeight;
