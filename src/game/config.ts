@@ -18,6 +18,8 @@ export const CONFIG = {
     attackDamage: 14,
     attackRange: 42,
     attackCooldown: 0.45,
+    /** Telegraph before the hit lands, so the swing can be read. */
+    attackWindup: 0.12,
     interactRange: 46,
     hurtInvuln: 0.6,
   },
@@ -58,6 +60,8 @@ export const CONFIG = {
     guardDps: 7,
     /** Individual guard attack cadence. */
     guardAttackCooldown: 0.9,
+    /** Telegraph before a guard's hit lands. */
+    guardAttackWindup: 0.22,
     /** Target-claim penalty spreads several guards across a wave. */
     guardClaimPenalty: 96,
     /** Guards move between coarse perimeter sectors instead of chasing every pixel. */
@@ -112,6 +116,8 @@ export const CONFIG = {
     walkPhasePerPixel: 0.1,
     /** How quickly movement blends in and out, per wall-clock second. */
     moveBlendPerSec: 10,
+    /** Maximum visible yaw change, so threats turn instead of snapping sideways. */
+    threatTurnRadiansPerSec: 8,
     /** Fast-forward cap for readable one-shot animation playback. */
     maxVisualTimeScale: 4,
     hitStaggerSeconds: 0.15,

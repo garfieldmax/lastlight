@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Lastlight — animation debug</title>
+    <style>
+      :root { color-scheme: dark; }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        padding: 14px;
+        background: #0e1116;
+        color: #c9d3de;
+        font: 12px/1.2 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      }
+      [hidden] { display: none !important; }
+      button, a {
+        border: 1px solid #425163;
+        border-radius: 7px;
+        background: #1b242e;
+        color: #d9e4ef;
+        padding: 8px 11px;
+        font: inherit;
+        text-decoration: none;
+        cursor: pointer;
+      }
+      button:hover, a:hover { background: #263342; }
+      button.active { border-color: #7bc9f5; color: #aee2ff; }
+
+      #debug-shell { max-width: 920px; margin: 0 auto; }
+      .debug-toolbar {
+        position: sticky;
+        z-index: 5;
+        top: 0;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-height: 62px;
+        padding: 10px 0;
+        background: rgba(14, 17, 22, 0.96);
+        backdrop-filter: blur(8px);
+      }
+      .debug-title { flex: 1; }
+      .debug-title h1 {
+        margin: 0 0 3px;
+        color: #eef6ff;
+        font: 700 22px/1.1 system-ui, sans-serif;
+      }
+      .debug-title p { margin: 0; color: #8295a9; }
+      .debug-help {
+        margin: 4px 0 14px;
+        color: #8295a9;
+      }
+      #overview {
+        position: relative;
+        overflow: hidden;
+        border: 1px solid #25303c;
+        border-radius: 10px;
+        background: #11161c;
+      }
+      #overview-grid { display: block; }
+      .debug-labels { position: absolute; inset: 0; pointer-events: none; }
+      .debug-card-label {
+        position: absolute;
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        height: 28px;
+        padding: 7px 9px 0;
+        color: #d8e5f2;
+        background: linear-gradient(#171e27 70%, transparent);
+      }
+      .debug-card-label b {
+        color: #7bc9f5;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+      }
+
+      #caption { margin: 0 0 10px; color: #8fa3b8; letter-spacing: 0.02em; }
+      #sheet { position: relative; }
+      #grid { position: absolute; left: 96px; top: 26px; display: block; }
+      .labels { position: absolute; inset: 0; pointer-events: none; }
+      .labels .col {
+        position: absolute;
+        top: 0;
+        height: 26px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: #6f8298;
+      }
+      .labels .row {
+        position: absolute;
+        left: 0;
+        width: 96px;
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        padding-right: 10px;
+        box-sizing: border-box;
+        color: #b6c6d6;
+      }
+    </style>
+  </head>
+  <body>
+    <main id="debug-shell" hidden>
+      <div class="debug-toolbar">
+        <a href="/" title="Back to the main menu">← Menu</a>
+        <div class="debug-title">
+          <h1>Animation Debug</h1>
+          <p>Every procedural body and threat animation, live.</p>
+        </div>
+        <button id="debug-pause">Pause</button>
+        <button data-debug-speed="0.5">½×</button>
+        <button data-debug-speed="1" class="active">1×</button>
+        <button data-debug-speed="2">2×</button>
+        <button id="debug-restart">Restart</button>
+      </div>
+      <p class="debug-help">
+        All cells share the same clock. Press Space to pause, R to restart, or Escape to return.
+      </p>
+      <div id="overview">
+        <canvas id="overview-grid"></canvas>
+        <div class="debug-labels"></div>
+      </div>
+    </main>
+
+    <main id="contact-shell">
+      <div id="caption"></div>
+      <div id="sheet">
+        <canvas id="grid"></canvas>
+        <div class="labels"></div>
+      </div>
+    </main>
+    <script type="module" src="/src/poses.ts"></script>
+  </body>
+</html>

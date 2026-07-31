@@ -212,23 +212,44 @@ function updateGuard(
       );
       resetNavigation(survivor.navigation);
     }
+    // Walking away abandons the swing rather than banking it.
+    survivor.attackPending = false;
     return;
   }
 
   if (!target) {
     survivor.attackTimer = 0;
+    // Losing the target abandons the swing too. Leaving this set would let the
+    // next engagement's first loop pass claim it as landed, which is a free hit
+    // with no telegraph in front of it.
+    survivor.attackPending = false;
     return;
   }
+  const cooldown = CONFIG.jobs.guardAttackCooldown;
+  const windup = CONFIG.jobs.guardAttackWindup;
   let attacks = 0;
+  let landed = 0;
   while (
     survivor.attackTimer <= 0 &&
     attacks < CONFIG.combat.maxAttackEventsPerUpdate &&
     target.hp > 0
   ) {
-    survivor.attackTimer += CONFIG.jobs.guardAttackCooldown;
-    target.hp -= CONFIG.jobs.guardDps * CONFIG.jobs.guardAttackCooldown;
-    target.hurtTimer = CONFIG.animation.hitStaggerSeconds;
+    // A new swing begins, so any swing still in flight has certainly landed by
+    // now. Counting them keeps damage per second identical under fast-forward,
+    // where a single update can start several.
+    if (survivor.attackPending) landed++;
+    survivor.attackTimer += cooldown;
+    survivor.attackPending = true;
     attacks++;
+  }
+  // The hit lands when the telegraph has run, not when the swing began.
+  if (survivor.attackPending && cooldown - survivor.attackTimer >= windup) {
+    survivor.attackPending = false;
+    landed++;
+  }
+  if (landed > 0) {
+    target.hp -= landed * CONFIG.jobs.guardDps * cooldown;
+    target.hurtTimer = CONFIG.animation.hitStaggerSeconds;
   }
 }
 

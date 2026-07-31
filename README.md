@@ -98,7 +98,8 @@ Stubbed on purpose: mammal and magical modes, and the city/forest maps. They are
 declared as data in `src/content/` and appear locked in the menu, so the shape of
 the content is fixed even though only one branch is playable.
 
-See [DESIGN.md](DESIGN.md) for the model and the next steps.
+See [DESIGN.md](DESIGN.md) for the model and the next steps, and
+[ANIMATION.md](ANIMATION.md) for how the characters are built and animated.
 
 ## Layout
 

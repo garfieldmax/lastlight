@@ -50,6 +50,7 @@ export function createGame(setup: Setup): GameState {
       workSite: null,
       targetThreatId: null,
       attackTimer: 0,
+      attackPending: false,
       navigation: createNavigationState(),
     });
   }
@@ -77,6 +78,7 @@ export function createGame(setup: Setup): GameState {
       species,
       carrying: { food: 0, scrap: 0, meds: 0 },
       attackTimer: 0,
+      attackPending: false,
       invulnTimer: 0,
       facing: { x: 0, y: 1 },
       searchProgress: 0,

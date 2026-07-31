@@ -14,76 +14,17 @@
  * Needs a Chrome or Edge install. Set CHROME_PATH if it is somewhere unusual.
  */
 
-import { existsSync, mkdirSync, rmSync } from 'node:fs';
-import { platform } from 'node:process';
-import puppeteer from 'puppeteer-core';
-import { createServer } from 'vite';
+import { mkdirSync, rmSync } from 'node:fs';
+import { startHarness } from './browser';
 
 const SEED = process.argv[2] ?? 'lastlight';
 const OUT = '.shots';
 const PORT = 5199;
 
-const CHROME_CANDIDATES: Record<string, string[]> = {
-  win32: [
-    'C:/Program Files/Google/Chrome/Application/chrome.exe',
-    'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
-    `${process.env.LOCALAPPDATA}/Google/Chrome/Application/chrome.exe`,
-    'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
-  ],
-  darwin: [
-    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-    '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
-  ],
-  linux: ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'],
-};
-
-function findChrome(): string {
-  const fromEnv = process.env.CHROME_PATH;
-  if (fromEnv && existsSync(fromEnv)) return fromEnv;
-  for (const path of CHROME_CANDIDATES[platform] ?? []) {
-    if (existsSync(path)) return path;
-  }
-  throw new Error(
-    'No Chrome or Edge found. Install one, or set CHROME_PATH to the executable.',
-  );
-}
-
 rmSync(OUT, { recursive: true, force: true });
 mkdirSync(OUT, { recursive: true });
 
-const server = await createServer({ server: { port: PORT, strictPort: true }, logLevel: 'warn' });
-await server.listen();
-
-const browser = await puppeteer.launch({
-  executablePath: findChrome(),
-  headless: true,
-  args: [
-    // SwiftShader: a software GL that still compiles the real shaders, so this
-    // works on a machine with no GPU and in CI.
-    '--use-gl=angle',
-    '--use-angle=swiftshader',
-    '--enable-unsafe-swiftshader',
-    '--disable-gpu-sandbox',
-  ],
-});
-
-const page = await browser.newPage();
-await page.setViewport({ width: 1440, height: 900 });
-
-const problems: string[] = [];
-page.on('console', (m) => {
-  const type = m.type();
-  if (type !== 'error' && type !== 'warn') return;
-  // The missing favicon is not news. It reports as a bare "failed to load", so
-  // the URL has to be checked rather than the message.
-  if ((m.location()?.url ?? '').includes('favicon')) return;
-  problems.push(`[${type}] ${m.text()}`);
-});
-page.on('pageerror', (e) => {
-  problems.push(`[pageerror] ${e instanceof Error ? e.message : String(e)}`);
-});
-
-const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+const { page, wait, finish } = await startHarness({ port: PORT });
 
 const shoot = async (name: string, settleMs = 700): Promise<void> => {
   await wait(settleMs);
@@ -117,6 +58,10 @@ await page.type('#seed', SEED);
 await page.click('#next');
 await page.waitForSelector('[data-act="begin"]', { visible: true });
 await wait(800);
+// The preview turntable runs its own WebGL context off the same `buildAvatar`
+// the world uses. If the two ever drift, the creator starts advertising a
+// character you do not get, so it is worth a frame of its own.
+await shoot('00-creator', 400);
 await page.click('[data-act="begin"]');
 await page.waitForFunction('!!window.game', { timeout: 15000 });
 await wait(1500);
@@ -194,11 +139,4 @@ await shoot('02-night-combat');
 const combatDrawCalls = await page.evaluate('window.renderer.drawCalls');
 console.log(`  combat draw calls: ${combatDrawCalls}`);
 
-await browser.close();
-await server.close();
-
-if (problems.length > 0) {
-  console.error(`\n${problems.length} console problem(s):\n${problems.join('\n')}`);
-  process.exit(1);
-}
-console.log('\nno console errors');
+await finish();

@@ -7,12 +7,24 @@ import {
   type Avatar,
   type AvatarAnimation,
 } from './avatar';
+import { IMPACT_T } from './clips';
 import { box as geoBox, mergeParts, type Part } from './geo';
 
-export interface ThreatAnimation extends AvatarAnimation {
-  /** 0..1 charge-up before the discrete impact event. */
-  anticipationProgress: number | null;
-}
+/**
+ * The three threat bodies. The zombie is an avatar with a mouth bolted on, so it
+ * inherits the skinned rig; the parasite and robot are hand-built groups of
+ * meshes and still tint through `tintable`.
+ *
+ * `ANIMATION.md` in the repo root is the design doc for how these are built and
+ * posed. Verify changes with `npm run poses`.
+ */
+
+/**
+ * Threats pose from the same struct as everyone else. There is no separate
+ * anticipation channel any more: `attackProgress` runs 0..1 across the whole
+ * swing with contact at `IMPACT_T`, so the wind-up is simply the part before it.
+ */
+export type ThreatAnimation = AvatarAnimation;
 
 export interface ThreatModel {
   root: THREE.Group;
@@ -46,6 +58,12 @@ export function buildThreatModel(kindId: string, color: string): ThreatModel {
   return buildZombie(color);
 }
 
+/**
+ * Whitens a model that is built from per-part Lambert materials. Only the
+ * parasite and the robot are: an avatar keeps its colours in vertex attributes,
+ * where whitening `material.color` would multiply against them and do nothing,
+ * so those use `Avatar.setTint` instead.
+ */
 function tintable(root: THREE.Object3D): (hurt: boolean) => void {
   const originals: { mat: THREE.MeshLambertMaterial; color: number }[] = [];
   root.traverse((obj) => {
@@ -61,16 +79,28 @@ function tintable(root: THREE.Object3D): (hurt: boolean) => void {
   };
 }
 
-function attackAmount(progress: number | null): number {
-  if (progress === null) return 0;
+/** 1 at contact, decaying away through the follow-through. Zero before it. */
+function attackAmount(progress: number | null | undefined): number {
+  if (progress === null || progress === undefined) return 0;
   const t = Math.max(0, Math.min(1, progress));
-  return Math.pow(1 - t, 2);
+  if (t < IMPACT_T) return 0;
+  const u = (t - IMPACT_T) / (1 - IMPACT_T);
+  return (1 - u) * (1 - u);
 }
 
-function anticipationAmount(progress: number | null): number {
-  if (progress === null) return 0;
+/** Rises to 1 across the wind-up, then hands over to `attackAmount`. */
+function anticipationAmount(progress: number | null | undefined): number {
+  if (progress === null || progress === undefined) return 0;
   const t = Math.max(0, Math.min(1, progress));
-  return t * t * (3 - 2 * t);
+  if (t >= IMPACT_T) return 0;
+  const u = t / IMPACT_T;
+  return u * u * (3 - 2 * u);
+}
+
+/** Whether a projectile or discharge effect should be on screen. */
+function effectLive(progress: number | null | undefined, tail: number): boolean {
+  if (progress === null || progress === undefined) return false;
+  return progress >= IMPACT_T && progress < IMPACT_T + tail;
 }
 
 function placedPart(
@@ -105,10 +135,15 @@ function buildZombie(color: string): ThreatModel {
     mergeParts(mouthParts),
     new THREE.MeshBasicMaterial({ vertexColors: true }),
   );
-  mouth.position.set(0, 1.43, 0.18);
-  avatar.body.add(mouth);
-  // Hunched, arms out in front.
-  const setHurt = tintable(avatar.root);
+  // This object is head-local: the head bone already sits at y=1.34.
+  mouth.position.set(0, 0.09, 0.18);
+  // The jaw rides the head, so a lunge carries it.
+  avatar.bones.head.add(mouth);
+  // The hunch, the shamble and the lunging bite are all clip data now; nothing
+  // is bolted on after the fact, which is why this body can be hurt mid-bite
+  // and get both.
+  avatar.clipSet = 'zombie';
+  const setHurt = (hurt: boolean): void => avatar.setTint(hurt ? 1 : 0);
   return {
     root: avatar.root,
     strideScale: avatar.strideScale,
@@ -117,18 +152,18 @@ function buildZombie(color: string): ThreatModel {
         ...animation,
         walkPhase: animation.walkPhase * 0.7,
       });
-      const bite = attackAmount(animation.attackProgress);
-      const anticipation = anticipationAmount(animation.anticipationProgress);
-      avatar.body.rotation.x += 0.14 - anticipation * 0.18 + bite * 0.32;
-      avatar.body.position.z += bite * 0.24 - anticipation * 0.08;
-      avatar.armL.rotation.x -= 1.2 - anticipation * 0.72 + bite * 0.3;
-      avatar.armR.rotation.x -= 1.2 - anticipation * 0.72 + bite * 0.3;
-      avatar.armL.rotation.z = bite * 0.22;
-      avatar.armR.rotation.z = -bite * 0.22;
-      mouth.scale.y = 0.38 + bite * 1.15;
+      mouth.scale.y = 0.38 + biteOpening(animation.attackProgress) * 1.15;
     },
     setHurt,
   };
+}
+
+/** The jaw gapes through the lunge and snaps shut just after contact. */
+function biteOpening(progress: number | null): number {
+  if (progress === null) return 0;
+  const t = Math.max(0, Math.min(1, progress));
+  if (t < IMPACT_T) return Math.min(1, t / IMPACT_T);
+  return Math.max(0, 1 - (t - IMPACT_T) / 0.3);
 }
 
 function buildParasite(color: string): ThreatModel {
@@ -160,6 +195,26 @@ function buildParasite(color: string): ThreatModel {
   );
   eye.position.set(0, 0.34, 0.3);
   pivot.add(eye);
+
+  // Three paired feet turn a generic hovering blob into a scuttling hunter.
+  // They remain separate because each pair needs an independent gait phase.
+  const legs: { root: THREE.Group; side: number; phase: number }[] = [];
+  for (const side of [-1, 1]) {
+    for (let row = 0; row < 3; row++) {
+      const leg = limb(0.065, 0.34, 0.075, skin, {
+        x: side * 0.22,
+        y: 0.27,
+        z: 0.2 - row * 0.2,
+      });
+      leg.rotation.z = side * 1.02;
+      pivot.add(leg);
+      legs.push({
+        root: leg,
+        side,
+        phase: row * Math.PI * 0.72 + (side < 0 ? Math.PI : 0),
+      });
+    }
+  }
 
   const gooParts: Part[] = [
     placedPart(
@@ -199,22 +254,32 @@ function buildParasite(color: string): ThreatModel {
     strideScale: 0.55,
     update(animation) {
       const spit = attackAmount(animation.attackProgress);
-      const anticipation = anticipationAmount(animation.anticipationProgress);
+      const anticipation = anticipationAmount(animation.attackProgress);
       const moveWeight = Math.max(0, Math.min(1, animation.moveWeight));
+      const stride = Math.sin(animation.walkPhase);
+      const hop = Math.max(0, Math.sin(animation.walkPhase * 2));
       spikes.rotation.y = animation.motionTime * 0.8;
       pivot.position.y =
-        Math.abs(Math.sin(animation.walkPhase * 1.4)) * 0.1 * moveWeight +
+        hop * 0.085 * moveWeight +
         Math.sin(animation.idleTime * 2.2) * 0.025 * (1 - moveWeight) +
         spit * 0.04;
       pivot.position.z = -animation.hurtAmount * 0.16 - anticipation * 0.08;
-      pivot.rotation.z = animation.hurtAmount * 0.12;
+      pivot.rotation.x = moveWeight * 0.1 - anticipation * 0.16;
+      pivot.rotation.z =
+        stride * 0.07 * moveWeight + animation.hurtAmount * 0.12;
       pivot.scale.set(
-        1 + spit * 0.18 + anticipation * 0.08,
-        1 - spit * 0.2 - anticipation * 0.22,
+        1 + spit * 0.18 + anticipation * 0.08 + (1 - hop) * 0.04 * moveWeight,
+        1 - spit * 0.2 - anticipation * 0.22 - (1 - hop) * 0.07 * moveWeight,
         1 + spit * 0.3 + anticipation * 0.16,
       );
-      goo.visible = animation.attackProgress !== null && animation.attackProgress < 0.74;
-      goo.position.z = 0.24 + (animation.attackProgress ?? 0) * 0.58;
+      for (const leg of legs) {
+        const step = Math.sin(animation.walkPhase * 2 + leg.phase);
+        leg.root.rotation.x = step * 0.48 * moveWeight;
+        leg.root.rotation.z =
+          leg.side * (1.02 + Math.max(0, -step) * 0.18 * moveWeight);
+      }
+      goo.visible = effectLive(animation.attackProgress, 0.5);
+      goo.position.z = 0.24 + Math.max(0, (animation.attackProgress ?? 0) - IMPACT_T) * 0.9;
       goo.scale.setScalar(0.65 + spit * 0.7);
     },
     setHurt,
@@ -244,13 +309,16 @@ function buildRobot(color: string): ThreatModel {
   pivot.add(eye);
   const eyeMaterial = eye.material as THREE.MeshBasicMaterial;
 
-  const legs = new THREE.Group();
+  const legs: THREE.Group[] = [];
   for (const x of [-0.16, 0.16]) {
-    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.5, 0.16), dark);
-    leg.position.set(x, 0.25, 0);
-    legs.add(leg);
+    const leg = limb(0.14, 0.48, 0.16, dark, { x, y: 0.52, z: 0 });
+    const foot = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.1, 0.28), dark);
+    foot.position.set(0, -0.48, 0.07);
+    foot.castShadow = true;
+    leg.add(foot);
+    legs.push(leg);
+    pivot.add(leg);
   }
-  pivot.add(legs);
 
   const arms: THREE.Group[] = [];
   for (const x of [-0.33, 0.33]) {
@@ -296,16 +364,31 @@ function buildRobot(color: string): ThreatModel {
     strideScale: 0.9,
     update(animation) {
       const discharge = attackAmount(animation.attackProgress);
-      const anticipation = anticipationAmount(animation.anticipationProgress);
-      legs.children.forEach((leg, i) => {
-        leg.position.y =
-          0.25 + Math.sin(animation.walkPhase + i * Math.PI) * 0.05 * animation.moveWeight;
+      const anticipation = anticipationAmount(animation.attackProgress);
+      const moveWeight = Math.max(0, Math.min(1, animation.moveWeight));
+      const stride = Math.sin(animation.walkPhase);
+      const actionWeight = Math.max(discharge, anticipation);
+      legs.forEach((leg, i) => {
+        leg.rotation.x = stride * (i === 0 ? 0.58 : -0.58) * moveWeight;
       });
-      pivot.position.set(0, 0, -animation.hurtAmount * 0.16);
-      pivot.rotation.set(0, 0, animation.hurtAmount * 0.1);
-      head.rotation.y = Math.sin(animation.motionTime * 0.8) * 0.22;
+      pivot.position.set(
+        0,
+        Math.abs(Math.cos(animation.walkPhase)) * 0.035 * moveWeight,
+        -animation.hurtAmount * 0.16,
+      );
+      pivot.rotation.set(
+        moveWeight * 0.055,
+        0,
+        stride * 0.035 * moveWeight + animation.hurtAmount * 0.1,
+      );
+      chassis.rotation.y = -stride * 0.11 * moveWeight;
+      head.rotation.y =
+        Math.sin(animation.motionTime * 0.8) * 0.22 * (1 - moveWeight) +
+        stride * 0.14 * moveWeight;
       arms.forEach((arm, i) => {
-        arm.rotation.x = anticipation * 0.65 - discharge * 1.25;
+        const armStride = stride * (i === 0 ? -0.38 : 0.38) * moveWeight;
+        arm.rotation.x =
+          armStride * (1 - actionWeight) + anticipation * 0.65 - discharge * 1.25;
         arm.rotation.z = (i === 0 ? -1 : 1) * (discharge * 0.24 + anticipation * 0.12);
         arm.position.z = 0.06 + discharge * 0.12 - anticipation * 0.05;
       });
@@ -317,7 +400,7 @@ function buildRobot(color: string): ThreatModel {
       eyeMaterial.color.set(
         discharge > 0.15 ? '#d9fbff' : anticipation > 0.15 ? '#ffbf5a' : '#ff5a5a',
       );
-      zap.visible = animation.attackProgress !== null && animation.attackProgress < 0.7;
+      zap.visible = effectLive(animation.attackProgress, 0.44);
       zap.scale.set(0.65 + discharge * 0.6, 0.65 + discharge * 0.6, 0.35 + discharge);
     },
     setHurt,

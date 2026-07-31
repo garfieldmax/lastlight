@@ -96,6 +96,8 @@ export interface Survivor {
   workSite: Vec | null;
   targetThreatId: number | null;
   attackTimer: number;
+  /** True between the start of a swing and the frame its damage lands. */
+  attackPending: boolean;
   navigation: NavigationState;
 }
 
@@ -131,6 +133,8 @@ export interface Player {
   /** What is currently in the backpack, not yet deposited. */
   carrying: Resources;
   attackTimer: number;
+  /** True between the start of a swing and the frame its damage lands. */
+  attackPending: boolean;
   invulnTimer: number;
   facing: Vec;
   searchProgress: number;

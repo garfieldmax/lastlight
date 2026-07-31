@@ -176,7 +176,8 @@ flag rather than a new system.
 - Nothing to spend medicine on except healing yourself.
 - Characters have body-specific attacks, unsynchronised idles and work/search
   poses. Threats stagger and topple; player and survivor deaths still have no
-  bespoke animation.
+  bespoke animation, and death is one shared collapse rather than a per-species
+  one. See `ANIMATION.md`, which owns this subject and its staged plan.
 - Camera yaws on right-drag (`C` re-centres it) but pitch is not controllable.
   Pitch is fixed at play zoom and only drops when you zoom right out, where a
   roof can hide a character.
@@ -207,6 +208,10 @@ flag rather than a new system.
    entry.
 4. **Feedback pass.** Add player/survivor death reactions and combat audio.
    Attack, work, search, stagger and threat topples now cover the visual core.
+   The animation half of this is done: characters are skinned meshes posed from
+   a data-driven clip library, and attacks have a real wind-up with damage
+   pinned to the clip's contact key. `ANIMATION.md` has what remains — geometry
+   quality, secondary motion, a look-at layer and foot planting.
 5. **Second location (city).** Reuses the generator with different constants;
    the real work is denser building layouts and tuning route pressure.
 6. **Second mode (mammal).** The cheapest of the two remaining modes: same

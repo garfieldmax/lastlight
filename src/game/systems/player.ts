@@ -17,6 +17,8 @@ export function updatePlayer(state: GameState, input: Input, dt: number): void {
   const p = state.player;
   p.attackTimer = Math.max(0, p.attackTimer - dt);
   p.invulnTimer = Math.max(0, p.invulnTimer - dt);
+  // Before input, so a swing started this frame lands on a later one.
+  resolveSwing(state);
 
   const axis = input.axis();
   if (axis.x !== 0 || axis.y !== 0) {
@@ -242,10 +244,27 @@ export function damagePlayer(state: GameState, amount: number): void {
   }
 }
 
+/**
+ * Starts a swing. The hit does not land here — it lands `attackWindup` seconds
+ * later, in `resolveSwing`, so the animation has room to telegraph it. Targets
+ * are picked at contact rather than on the press, which means a swing can miss
+ * something that walked away from it.
+ */
 function attack(state: GameState): void {
   const p = state.player;
   if (p.attackTimer > 0) return;
   p.attackTimer = CONFIG.player.attackCooldown;
+  p.attackPending = true;
+}
+
+/** Called every tick: lands the pending hit once the wind-up has elapsed. */
+export function resolveSwing(state: GameState): void {
+  const p = state.player;
+  if (!p.attackPending) return;
+  const elapsed = CONFIG.player.attackCooldown - p.attackTimer;
+  if (elapsed < CONFIG.player.attackWindup) return;
+  p.attackPending = false;
+
   const damage = CONFIG.player.attackDamage * p.species.might;
   let hit = false;
   for (const t of state.threats) {

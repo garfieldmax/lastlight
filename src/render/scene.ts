@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { clamp, type Vec } from '../core/math';
 import { CONFIG, NIGHT_START } from '../game/config';
-import type { Container, GameState, ResourceId } from '../game/types';
+import type { Container, GameState, ResourceId, Threat } from '../game/types';
 import { animateAvatar, buildAvatar, disposeAvatar, type Avatar } from './avatar';
+import { IMPACT_T } from './clips';
 import { buildVillage, type Village } from './buildings';
 import { buildCompound, type Compound } from './compound';
 import { buildFlora, type Flora } from './flora';
@@ -417,7 +418,7 @@ export class SceneRenderer {
     const attackProgress = this.advanceAttack(
       t,
       state.player.attackTimer,
-      CONFIG.player.attackCooldown,
+      CONFIG.player.attackWindup,
       motionDt,
     );
     const staggerFloor = CONFIG.player.hurtInvuln - CONFIG.animation.hitStaggerSeconds;
@@ -482,7 +483,7 @@ export class SceneRenderer {
       const guardProgress = this.advanceAttack(
         tracked,
         s.attackTimer,
-        CONFIG.jobs.guardAttackCooldown,
+        CONFIG.jobs.guardAttackWindup,
         motionDt,
       );
       const requestedJob =
@@ -536,14 +537,36 @@ export class SceneRenderer {
       const step = this.advance(tracked, th.pos, dt, tracked.model.strideScale);
       tracked.model.root.position.set(th.pos.x / U, this.groundAt(th.pos), th.pos.y / U);
       tracked.model.root.rotation.z = 0;
-      if (step.moving) tracked.model.root.rotation.y = Math.atan2(step.dx, step.dy);
-      const attackProgress = this.advanceImpact(
+      const attackTarget = this.threatAttackTarget(state, th);
+      if (attackTarget) {
+        this.turnThreatToward(
+          tracked.model.root,
+          Math.atan2(attackTarget.x - th.pos.x, attackTarget.y - th.pos.y),
+          dt,
+        );
+      } else if (step.moving) {
+        this.turnThreatToward(
+          tracked.model.root,
+          Math.atan2(step.dx, step.dy),
+          dt,
+        );
+      }
+      // One phase across the whole swing. The telegraph is read straight off the
+      // simulation's pending flag, and the follow-through is integrated from the
+      // impact event, so the clip's contact key lands on the frame the damage
+      // actually does.
+      const recovery = this.advanceImpact(
         tracked,
         th.attackImpactSerial,
-        Math.max(0.5, th.kind.attackWindup * 2),
+        // Capped at the cooldown, because the next telegraph starts exactly one
+        // cooldown after impact and recovery wins the branch below. Uncapped,
+        // the siege robot's 0.7s wind-up asked for 1.4s of follow-through and
+        // ate the first 40% of its own next telegraph, then popped from the end
+        // of one swing back into the middle of the next.
+        Math.min(CONFIG.threats.attackCooldown, Math.max(0.5, th.kind.attackWindup * 2)),
         motionDt,
       );
-      const anticipationProgress = th.attackPending
+      const telegraph = th.attackPending
         ? clamp(
             1 -
               (th.attackTimer - CONFIG.threats.attackCooldown) /
@@ -552,13 +575,18 @@ export class SceneRenderer {
             1,
           )
         : null;
+      const attackProgress =
+        recovery !== null
+          ? IMPACT_T + (1 - IMPACT_T) * recovery
+          : telegraph !== null
+            ? telegraph * IMPACT_T
+            : null;
       tracked.model.update({
         walkPhase: tracked.phase,
         moveWeight: tracked.moveWeight,
         motionTime: this.motionTime + th.id * 0.29,
         idleTime: elapsed + th.id * 0.29,
         attackProgress,
-        anticipationProgress,
         searchProgress: null,
         workProgress: null,
         hurtAmount: clamp(
@@ -641,21 +669,53 @@ export class SceneRenderer {
   }
 
   /**
+   * Turns through the shortest arc. Threats keep this renderer-only because
+   * facing is presentation state; navigation and combat remain a flat 2D sim.
+   */
+  private turnThreatToward(root: THREE.Object3D, targetYaw: number, dt: number): void {
+    const delta = Math.atan2(
+      Math.sin(targetYaw - root.rotation.y),
+      Math.cos(targetYaw - root.rotation.y),
+    );
+    const maxTurn = CONFIG.animation.threatTurnRadiansPerSec * dt;
+    root.rotation.y += clamp(delta, -maxTurn, maxTurn);
+  }
+
+  /** The locked wind-up target, so a stopped attacker never strikes sideways. */
+  private threatAttackTarget(state: GameState, threat: Threat): Vec | null {
+    if (!threat.attackPending) return null;
+    if (threat.attackTargetKind === 'wall') return state.base.pos;
+    if (threat.attackTargetKind === 'player') return state.player.pos;
+    if (threat.attackTargetKind === 'survivor' && threat.attackTargetId !== null) {
+      return state.survivors.find((s) => s.id === threat.attackTargetId)?.pos ?? null;
+    }
+    return null;
+  }
+
+  /**
+   * Phase across a whole swing, 0..1, with contact at `IMPACT_T`.
+   *
    * Detects the cooldown reset that means "an attack happened", then plays the
-   * complete visual one-shot on the capped animation clock. At ×16 this still
+   * complete visual one-shot on the capped animation clock, so at ×16 this still
    * gets several readable frames instead of skipping the FX window.
+   *
+   * The clip is stretched so that its impact key falls exactly when the
+   * simulation lands the hit: the swing runs for `windup / IMPACT_T` seconds, of
+   * which the first `windup` is the telegraph. Phase is integrated rather than
+   * derived from the timer so that a fast-forwarded swing still plays out at a
+   * readable rate.
    */
   private advanceAttack(
     tracked: Tracked<unknown>,
     timer: number,
-    cooldown: number,
+    windup: number,
     motionDt: number,
   ): number | null {
     if (timer > tracked.lastAttackTimer + 0.001) tracked.attackPhase = 0;
     tracked.lastAttackTimer = timer;
     if (tracked.attackPhase === null) return null;
     const progress = tracked.attackPhase;
-    tracked.attackPhase += motionDt / cooldown;
+    tracked.attackPhase += motionDt / Math.max(0.05, windup / IMPACT_T);
     if (tracked.attackPhase >= 1) tracked.attackPhase = null;
     return progress;
   }

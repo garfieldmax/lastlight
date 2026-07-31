@@ -3,8 +3,44 @@
 Browser survival prototype. TypeScript + Three.js + Vite, no art assets: every
 model is generated in code.
 
+**This file is the authoritative one for agents.** `CLAUDE.md` only imports it —
+put changes here, never there.
+
 `README.md` is for players. `DESIGN.md` is why the game is shaped this way and
-what to build next. This file is how to work on it without breaking things.
+what to build next. `ANIMATION.md` is how characters are built and posed, why
+the rig is procedural rather than imported, and what the next animation step is;
+read it before touching `src/render/avatar.ts` or `src/render/threatModel.ts`.
+This file is how to work on it without breaking things.
+
+## This is a prototype. Do not preserve the scaffolding
+
+Read this before planning any change, because it is the single biggest source of
+wasted effort here.
+
+Nothing in this repo is load-bearing. There are no users, no releases, no
+published API and no save format to migrate. Most of what exists is v0
+scaffolding written to get something on screen — it is semi-working by design,
+and "how it currently behaves" is not a specification. It is a first draft.
+
+So when a change is asked for, build the thing that is actually right and delete
+what it replaces. Specifically, do **not**:
+
+- keep a scaffold's shape, signature or file layout just because it is there
+- add an adapter, shim, flag or `legacy*` path bridging the old and the new
+- write a test that pins existing behaviour to prove nothing moved
+- leave a superseded function alive because something still calls it — update
+  the caller, or delete both
+- describe a rewrite in the docs as a compatibility-preserving refactor
+
+**"Implement X" means design X properly to the spec, not fit X into whatever v0
+left behind.** Removing the old version is part of the job, not a follow-up.
+
+Two things this does *not* license. The **architecture rules** below are real
+constraints, not scaffolding — they are what keeps the frame rate and the
+generator's guarantees intact. And the **verification tools** are the safety
+net that makes aggressive rewriting safe: `npm run check` passing is the bar for
+"still works", and it is a sufficient one. Do not add more tests to feel safer
+about a rewrite; run the ones that exist and read the images.
 
 ## Commands
 
@@ -14,7 +50,8 @@ npm run typecheck  # tsc --noEmit, covers src/ and tools/
 npm run ai-smoke   # deterministic navigation + worker/combat simulation checks
 npm run smoke      # headless world check, 40 seeds (npm run smoke 5 for a quick one)
 npm run shots      # screenshots the real game in a real GL context -> .shots/
-npm run check      # typecheck + ai-smoke + smoke + shots
+npm run poses      # rig contact sheets, every body x every action -> .shots/poses/
+npm run check      # typecheck + ai-smoke + smoke + shots + poses
 npm run build      # typecheck + production build
 ```
 
@@ -22,7 +59,7 @@ npm run build      # typecheck + production build
 
 **Typecheck is not verification.** This is a renderer: almost everything that
 goes wrong — a shader that will not compile, geometry in the wrong place, a
-material that renders black — compiles perfectly. Three tools exist so you do not
+material that renders black — compiles perfectly. Four tools exist so you do not
 have to hand-roll a harness every time:
 
 **`npm run ai-smoke`** checks A* routing, ground/flying traversal, large
@@ -49,8 +86,29 @@ images — the last pass had three bugs that every automated check passed:
 grass rendering as black scribbles, tufts speckling away, and a deprecated
 shadow type silently downgrading. All three were obvious in a screenshot.
 
-`tools/shots.ts` needs Chrome or Edge. Set `CHROME_PATH` if it is somewhere
-unusual. It uses SwiftShader, so it works with no GPU and in CI.
+The main-menu **Animation debug** wall is the authoritative visual debugger for
+motion: it runs the current `buildAvatar` / `buildThreatModel` code continuously.
+Use it to judge timing and transitions.
+
+**`npm run poses`** captures those same current builders across fixed phases of
+every action — idle, walk, attack, search, work, hurt, die — as a grid, one
+PNG per sheet in `.shots/poses/`. Seven columns per sheet is coarse: it samples
+the attack at 0.00, 0.17, 0.33 and so on, so a defect that lives inside one key
+interval can hide between two columns. If you are chasing one, narrow the
+action's `frame(t)` range in `src/poses.ts` and re-run. **Never inspect a pre-existing pose PNG as
+evidence. Run `npm run poses` first, then read the newly generated PNGs and its
+`manifest.json`.** Each image includes the current source fingerprint so stale
+artifacts are recognizable. Run it after touching `avatar.ts`, `clips.ts`,
+`threatModel.ts` or anything that poses them. See `ANIMATION.md`.
+
+It is deterministic because `AvatarAnimation` is a pure pose-parameter struct —
+nothing inside `animateAvatar` reads a clock. Keep it that way: the moment a
+pose depends on wall time, the sheets start flickering between runs and stop
+being comparable.
+
+`tools/shots.ts` and `tools/poses.ts` need Chrome or Edge, and share their
+browser scaffolding in `tools/browser.ts`. Set `CHROME_PATH` if it is somewhere
+unusual. They use SwiftShader, so they work with no GPU and in CI.
 
 ## Architecture rules
 
@@ -77,6 +135,17 @@ rate is to stop doing this. `smoke` will shout if draw calls climb.
 characters. The creator preview and the in-world model call it with the same
 data. Never fork it, or the preview starts lying.
 
+**A character is a skinned mesh, not a tree of meshes.** The same one-material
+rule applies to bodies: parts are authored in the local space of the bone that
+carries them, baked into the skeleton's rest pose and merged with their colours
+in the vertices. Weights are rigid — every vertex 1.0 on a single bone — which
+makes skinning exactly equivalent to parenting the part to that bone. Adding a
+body part means adding a `Part` to the rig, not a `Mesh` to a group; the only
+things that stay separate are what genuinely cannot merge (translucent wings,
+unlit effects, and held items, which have to be hideable). The night-combat
+frame was 362 draw calls before this and is 142 after. `ANIMATION.md` has the
+full picture.
+
 ## Render gotchas already paid for
 
 Do not rediscover these:
@@ -99,6 +168,18 @@ Do not rediscover these:
 - **Do not add water the generator can be cut off by.** `connectBuildings` never
   carves water, so a river across the map can seal buildings — and their loot —
   away permanently. Ponds are convex and avoidable, which is why they are ponds.
+- **Whitening `material.color` does nothing to a vertex-coloured mesh.** It
+  multiplies against the vertex colours, so it is the identity. The avatar hit
+  flash is a `uTint` uniform injected into the material instead, driven by
+  `Avatar.setTint`; the parasite and robot still use per-part materials and the
+  older `tintable` path. `threats-hurt` in the pose sheets covers both.
+- **A skinned mesh's bounding sphere is measured in the bind pose** and nothing
+  recomputes it when a bone moves, so a wide swing at the edge of the screen can
+  cull a character that is still visible. `avatar.ts` pads the radius.
+- **Merging translucent parts fixes their blend order.** The renderer sorts
+  separate objects back-to-front as the camera orbits; a merged mesh is stuck
+  with whatever order the vertex buffer has. Wings are kept one mesh per side
+  for this reason. The rest of the rig gotchas live in `ANIMATION.md`.
 
 ## Camera
 

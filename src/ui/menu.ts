@@ -59,6 +59,7 @@ export function mountMenu(root: HTMLElement, onNext: (choice: RunChoice) => void
 
         <div class="start-row">
           <button class="primary" id="next">Next: make your character →</button>
+          <button class="ghost" id="animation-debug">Animation debug</button>
           <input class="seed" id="seed" placeholder="seed (optional)" />
         </div>
 
@@ -95,6 +96,11 @@ export function mountMenu(root: HTMLElement, onNext: (choice: RunChoice) => void
         seed: raw ? seedFromString(raw) : Math.floor(Math.random() * 0xffffffff),
       });
     });
+    root
+      .querySelector<HTMLButtonElement>('#animation-debug')!
+      .addEventListener('click', () => {
+        window.location.href = '/poses.html?debug=1';
+      });
   };
 
   render();

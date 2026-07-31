@@ -12,7 +12,8 @@
     "ai-smoke": "tsx tools/ai-smoke.ts",
     "smoke": "tsx tools/smoke.ts",
     "shots": "tsx tools/shots.ts",
-    "check": "npm run typecheck && npm run ai-smoke && npm run smoke && npm run shots"
+    "poses": "tsx tools/poses.ts",
+    "check": "npm run typecheck && npm run ai-smoke && npm run smoke && npm run shots && npm run poses"
   },
   "devDependencies": {
     "@types/node": "^26.1.2",

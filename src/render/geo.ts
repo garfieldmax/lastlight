@@ -12,6 +12,19 @@ import { Noise2D } from '../core/noise';
 export interface Part {
   geo: THREE.BufferGeometry;
   color: string;
+  /**
+   * Index of the bone that carries this part, for `{ skinned: true }` merges.
+   * Rigid: every vertex is weighted 1.0 to it, which makes skinning equivalent
+   * to parenting the part to that bone. Ignored by unskinned merges.
+   */
+  bone?: number;
+}
+
+export interface MergeOptions {
+  /** Keep the UV channel. Only the textured foliage needs it. */
+  uv?: boolean;
+  /** Emit `skinIndex`/`skinWeight` from each part's `bone`, for a SkinnedMesh. */
+  skinned?: boolean;
 }
 
 /** A coloured box, positioned by its centre. */
@@ -94,21 +107,23 @@ export function lumpySphere(radius: number, seed: number, amount: number): THREE
  * tree or house is a single draw instead of one per material. Consumes and
  * disposes the inputs.
  */
-export function mergeParts(parts: Part[], keepUv = false): THREE.BufferGeometry {
+export function mergeParts(parts: Part[], opts: MergeOptions = {}): THREE.BufferGeometry {
   const flat = parts.map((p) => {
     const geo = p.geo.index ? p.geo.toNonIndexed() : p.geo;
     if (geo !== p.geo) p.geo.dispose();
-    return { geo, color: new THREE.Color(p.color) };
+    return { geo, color: new THREE.Color(p.color), bone: p.bone ?? 0 };
   });
   const total = flat.reduce((sum, p) => sum + p.geo.getAttribute('position').count, 0);
 
   const positions = new Float32Array(total * 3);
   const normals = new Float32Array(total * 3);
   const colors = new Float32Array(total * 3);
-  const uvs = keepUv ? new Float32Array(total * 2) : null;
+  const uvs = opts.uv ? new Float32Array(total * 2) : null;
+  const skinIndex = opts.skinned ? new Uint16Array(total * 4) : null;
+  const skinWeight = opts.skinned ? new Float32Array(total * 4) : null;
 
   let offset = 0;
-  for (const { geo, color } of flat) {
+  for (const { geo, color, bone } of flat) {
     const p = geo.getAttribute('position');
     const n = geo.getAttribute('normal');
     const uv = geo.getAttribute('uv');
@@ -129,6 +144,10 @@ export function mergeParts(parts: Part[], keepUv = false): THREE.BufferGeometry 
         uvs[k * 2] = uv.getX(i);
         uvs[k * 2 + 1] = uv.getY(i);
       }
+      if (skinIndex && skinWeight) {
+        skinIndex[k * 4] = bone;
+        skinWeight[k * 4] = 1;
+      }
     }
     offset += p.count;
     geo.dispose();
@@ -139,6 +158,10 @@ export function mergeParts(parts: Part[], keepUv = false): THREE.BufferGeometry 
   merged.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
   merged.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   if (uvs) merged.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  if (skinIndex && skinWeight) {
+    merged.setAttribute('skinIndex', new THREE.BufferAttribute(skinIndex, 4));
+    merged.setAttribute('skinWeight', new THREE.BufferAttribute(skinWeight, 4));
+  }
   merged.computeBoundingSphere();
   return merged;
 }
