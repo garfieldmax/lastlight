@@ -1,0 +1,15 @@
+# Line endings are decided here, once, for everyone.
+#
+# Without this file git falls back to each machine's `core.autocrlf`, which on
+# Windows is per-clone and per-tool. That is how this repo ended up with CRLF
+# and LF mixed *inside single files*: an editor wrote CRLF, an agent rewrote the
+# same file as LF, and git faithfully stored both. Every subsequent edit then
+# showed up as hundreds of whitespace-only diff lines.
+#
+# `text=auto eol=lf` means: treat everything as text, store LF in the
+# repository, and check LF out into the working tree on every platform. Nothing
+# converts on the way in or out, so there is no back-and-forth churn.
+* text=auto eol=lf
+
+# Every tracked file here is source. If a binary asset is ever added — a .png,
+# a font — mark it `binary` so git does not try to normalise it.

@@ -368,7 +368,7 @@ function crossQuads(width: number, height: number): THREE.BufferGeometry {
     plane.rotateY((i / 3) * Math.PI);
     parts.push({ geo: plane, color: '#ffffff' });
   }
-  const geo = mergeParts(parts, true);
+  const geo = mergeParts(parts, { uv: true });
 
   // Point every normal at the sky. A cross-quad's true normals are horizontal,
   // so an overhead sun barely touches them and the whole meadow renders as dark
