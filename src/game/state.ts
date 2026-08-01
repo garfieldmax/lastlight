@@ -4,7 +4,7 @@ import { Rng } from '../core/rng';
 import { randomAppearance } from '../render/appearance';
 import { CONFIG } from './config';
 import { createNavigationState } from './navigation';
-import type { GameState, LogEntry, Setup, Survivor } from './types';
+import type { GameState, LogEntry, Player, PlayerSetup, Setup, Survivor } from './types';
 import { findOpenNear, generateWorld, tileCenter } from './world';
 
 const FIRST_NAMES = [
@@ -12,10 +12,16 @@ const FIRST_NAMES = [
   'Bram', 'Yuki', 'Odell', 'Halina', 'Marek', 'Juno', 'Silas', 'Wren', 'Otto',
 ];
 
-export function createGame(setup: Setup): GameState {
+export function createGame(
+  setup: Setup,
+  playerSetups: PlayerSetup[],
+  id = `run-${setup.seed}`,
+): GameState {
+  if (playerSetups.length < 1 || playerSetups.length > 2) {
+    throw new Error('a Lastlight run requires one or two players');
+  }
   const mode = getMode(setup.mode);
   const loc = getLocation(setup.locationId);
-  const species = mode.species.find((s) => s.id === setup.speciesId) ?? mode.species[0]!;
   const rng = new Rng(setup.seed);
 
   const world = generateWorld(loc, rng);
@@ -43,6 +49,7 @@ export function createGame(setup: Setup): GameState {
       pos,
       hp: 40,
       status: 'waiting',
+      followingPlayerId: null,
       job: 'forager',
       activity: 'waiting',
       activityTimer: 0,
@@ -56,8 +63,36 @@ export function createGame(setup: Setup): GameState {
   }
 
   const wallMaxHp = CONFIG.base.wallHpPerLevel;
+  const players: Player[] = playerSetups.map((entry, index) => {
+    const species = mode.species.find((candidate) => candidate.id === entry.speciesId);
+    if (!species) throw new Error(`unknown species ${entry.speciesId}`);
+    const offset = (index - (playerSetups.length - 1) / 2) * 28;
+    const pos = findOpenNear(world.tiles, {
+      x: world.basePos.x + offset,
+      y: world.basePos.y,
+    });
+    return {
+      id: entry.id,
+      username: entry.username,
+      appearance: { ...entry.appearance },
+      connected: true,
+      pos,
+      hp: CONFIG.player.maxHp,
+      maxHp: CONFIG.player.maxHp,
+      species,
+      carrying: { food: 0, scrap: 0, meds: 0 },
+      attackTimer: 0,
+      attackPending: false,
+      invulnTimer: 0,
+      facing: { x: 0, y: 1 },
+      searchProgress: 0,
+      searchTargetId: null,
+      prompt: null,
+    };
+  });
 
   const state: GameState = {
+    id,
     setup,
     phase: 'prep',
     elapsed: 0,
@@ -71,19 +106,7 @@ export function createGame(setup: Setup): GameState {
     buildings: world.buildings,
     containers: world.containers,
 
-    player: {
-      pos: { ...world.basePos },
-      hp: CONFIG.player.maxHp,
-      maxHp: CONFIG.player.maxHp,
-      species,
-      carrying: { food: 0, scrap: 0, meds: 0 },
-      attackTimer: 0,
-      attackPending: false,
-      invulnTimer: 0,
-      facing: { x: 0, y: 1 },
-      searchProgress: 0,
-      searchTargetId: null,
-    },
+    players,
 
     base: {
       pos: world.basePos,
@@ -105,7 +128,11 @@ export function createGame(setup: Setup): GameState {
     gameOverReason: null,
     starving: false,
     nextId,
-    prompt: null,
+    runtime: {
+      trickleCarry: 0,
+      starveTick: 0,
+      threatRngState: (setup.seed ^ 0xbeef) >>> 0,
+    },
   };
 
   pushLog(state, `Ten minutes. Take what you can carry.`, 'info');
@@ -117,13 +144,17 @@ export function pushLog(state: GameState, text: string, tone: LogEntry['tone']):
   if (state.log.length > 40) state.log.length = 40;
 }
 
-export function carryCapacity(state: GameState): number {
-  return Math.round(CONFIG.player.baseCarry * state.player.species.carry);
+export function carryCapacity(player: Player): number {
+  return Math.round(CONFIG.player.baseCarry * player.species.carry);
 }
 
-export function carriedTotal(state: GameState): number {
-  const c = state.player.carrying;
+export function carriedTotal(player: Player): number {
+  const c = player.carrying;
   return c.food + c.scrap + c.meds;
+}
+
+export function playerById(state: GameState, id: string): Player | null {
+  return state.players.find((player) => player.id === id) ?? null;
 }
 
 export function homeSurvivors(state: GameState): Survivor[] {

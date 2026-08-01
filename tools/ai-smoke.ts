@@ -17,19 +17,25 @@ import { updateSurvivors } from '../src/game/systems/survivors';
 import { spawnWave, updateThreats } from '../src/game/systems/threats';
 import type { GameState, Setup, Survivor, Threat } from '../src/game/types';
 import { Tile } from '../src/game/types';
-import { tileCenter } from '../src/game/world';
+import { moveWithCollision, tileCenter } from '../src/game/world';
 import { defaultAppearance } from '../src/render/appearance';
 
-function makeGame(seed: number): GameState {
+function makeGame(seed: number, playerCount = 1): GameState {
   const setup: Setup = {
     mode: 'survival',
-    speciesId: 'human',
     locationId: 'village',
     threatId: 'zombie',
     seed,
-    appearance: defaultAppearance(),
   };
-  return createGame(setup);
+  return createGame(
+    setup,
+    Array.from({ length: playerCount }, (_, index) => ({
+      id: `test-player-${index + 1}`,
+      username: `tester${index + 1}`,
+      speciesId: 'human',
+      appearance: { ...defaultAppearance(), name: `Tester ${index + 1}` },
+    })),
+  );
 }
 
 function testAStarAndLargeSteps(): void {
@@ -75,6 +81,49 @@ function testTraversalProfiles(): void {
   assert(findPath(tiles, start, goal, true).length > 0, 'flyers should cross water');
 }
 
+function testSweptPlayerCollision(): void {
+  const tiles = new Uint8Array(CONFIG.mapW * CONFIG.mapH).fill(Tile.Grass);
+  const wallX = 5;
+  for (let y = 0; y < CONFIG.mapH; y++) tiles[y * CONFIG.mapW + wallX] = Tile.Wall;
+
+  const radius = 10;
+  const wallLeft = wallX * CONFIG.tile;
+  const wallRight = (wallX + 1) * CONFIG.tile;
+
+  const forward = tileCenter(2, 4);
+  moveWithCollision(tiles, forward, 160, 0, radius);
+  assert(
+    forward.x <= wallLeft - radius + 0.001,
+    'a ×16-sized player move must not cross a one-tile wall',
+  );
+
+  const reverse = tileCenter(8, 4);
+  moveWithCollision(tiles, reverse, -160, 0, radius);
+  assert(
+    reverse.x >= wallRight + radius - 0.001,
+    'the reverse sweep must stop at the far face of a wall',
+  );
+
+  const sliding = tileCenter(3, 3);
+  const startY = sliding.y;
+  moveWithCollision(tiles, sliding, 96, 96, radius);
+  assert(sliding.x <= wallLeft - radius + 0.001, 'diagonal movement must not cross the wall');
+  assert(sliding.y > startY + 80, 'a diagonal collision should preserve motion along the wall');
+
+  const flyingTiles = new Uint8Array(CONFIG.mapW * CONFIG.mapH).fill(Tile.Grass);
+  for (let y = 0; y < CONFIG.mapH; y++) {
+    flyingTiles[y * CONFIG.mapW + 4] = Tile.Tree;
+    flyingTiles[y * CONFIG.mapW + 6] = Tile.Wall;
+  }
+  const flying = tileCenter(2, 4);
+  moveWithCollision(flyingTiles, flying, 200, 0, radius, true);
+  assert(flying.x > 5 * CONFIG.tile, 'flying movement should cross trees');
+  assert(
+    flying.x <= 6 * CONFIG.tile - radius + 0.001,
+    'flying movement must still stop at walls',
+  );
+}
+
 function testGeneratedRoutes(): void {
   for (let seed = 1; seed <= 12; seed++) {
     const state = makeGame(seed);
@@ -91,7 +140,7 @@ function testThreatArrival(): void {
   for (let seed = 20; seed < 26; seed++) {
     const state = makeGame(seed);
     for (const survivor of state.survivors) survivor.status = 'waiting';
-    state.player.pos = { ...state.base.pos };
+    state.players[0]!.pos = { ...state.base.pos };
     spawnWave(state, 1);
     const threat = state.threats[0]!;
     const perimeter = CONFIG.base.radiusTiles * CONFIG.tile;
@@ -113,7 +162,7 @@ function testThreatArrival(): void {
 function testLargeStepStopsAtWall(): void {
   const state = makeGame(109);
   for (const survivor of state.survivors) survivor.status = 'waiting';
-  state.player.pos = { ...state.base.pos };
+  state.players[0]!.pos = { ...state.base.pos };
   const perimeter = CONFIG.base.radiusTiles * CONFIG.tile;
   const threat = makeThreat(state, 1, {
     x: state.base.pos.x + perimeter + 1,
@@ -294,7 +343,7 @@ function testGuardDamageTimeScaleInvariant(): void {
 function simulateThreatDamage(dt: number): number {
   const state = makeGame(112);
   for (const survivor of state.survivors) survivor.status = 'waiting';
-  state.player.pos = { ...state.base.pos };
+  state.players[0]!.pos = { ...state.base.pos };
   state.base.wallHp = 1_000_000;
   state.base.wallMaxHp = 1_000_000;
   const perimeter = CONFIG.base.radiusTiles * CONFIG.tile;
@@ -327,18 +376,18 @@ function testAttackWindup(): void {
   const threat = makeThreat(
     state,
     0,
-    { x: state.player.pos.x + 20, y: state.player.pos.y },
+    { x: state.players[0]!.pos.x + 20, y: state.players[0]!.pos.y },
     100,
   );
   state.threats = [threat];
-  const hpBefore = state.player.hp;
+  const hpBefore = state.players[0]!.hp;
   updateThreats(state, 0.05);
   assert(threat.attackPending, 'an in-range attacker should enter a telegraphed windup');
   assert.equal(threat.attackImpactSerial, 0, 'starting a windup is not an impact event');
-  assert.equal(state.player.hp, hpBefore, 'windup should not deal immediate damage');
+  assert.equal(state.players[0]!.hp, hpBefore, 'windup should not deal immediate damage');
   updateThreats(state, threat.kind.attackWindup + 0.02);
   assert.equal(threat.attackImpactSerial, 1, 'resolving a windup should emit one impact event');
-  assert(state.player.hp < hpBefore, 'damage should land after the windup');
+  assert(state.players[0]!.hp < hpBefore, 'damage should land after the windup');
 }
 
 function testWindupCanMiss(): void {
@@ -347,15 +396,15 @@ function testWindupCanMiss(): void {
   const threat = makeThreat(
     state,
     0,
-    { x: state.player.pos.x + 20, y: state.player.pos.y },
+    { x: state.players[0]!.pos.x + 20, y: state.players[0]!.pos.y },
     100,
   );
   state.threats = [threat];
-  const hpBefore = state.player.hp;
+  const hpBefore = state.players[0]!.hp;
   updateThreats(state, 0.05);
-  state.player.pos.x += 160;
+  state.players[0]!.pos.x += 160;
   updateThreats(state, threat.kind.attackWindup + 0.02);
-  assert.equal(state.player.hp, hpBefore, 'leaving attack reach during windup should cause a miss');
+  assert.equal(state.players[0]!.hp, hpBefore, 'leaving attack reach during windup should cause a miss');
 }
 
 function testHunterPriority(): void {
@@ -368,14 +417,14 @@ function testHunterPriority(): void {
     { x: state.base.pos.x + 16, y: state.base.pos.y },
     100,
   );
-  state.player.pos = { x: parasite.pos.x + 8, y: parasite.pos.y };
+  state.players[0]!.pos = { x: parasite.pos.x + 8, y: parasite.pos.y };
   survivor.pos = { x: parasite.pos.x + 20, y: parasite.pos.y };
   state.threats = [parasite];
-  const playerHp = state.player.hp;
+  const playerHp = state.players[0]!.hp;
   const survivorHp = survivor.hp;
   updateThreats(state, 0.05);
   updateThreats(state, parasite.kind.attackWindup + 0.02);
-  assert.equal(state.player.hp, playerHp, 'a hunter should ignore the closer player when prey is exposed');
+  assert.equal(state.players[0]!.hp, playerHp, 'a hunter should ignore the closer player when prey is exposed');
   assert(survivor.hp < survivorHp, 'a hunter should strike the exposed survivor');
 }
 
@@ -387,16 +436,34 @@ function testSiegeContinuesAfterBreach(): void {
     y: state.base.pos.y,
   });
   state.threats = [robot];
-  const before = dist(robot.pos, state.player.pos);
+  const before = dist(robot.pos, state.players[0]!.pos);
   for (let i = 0; i < 20; i++) updateThreats(state, 0.1);
   assert(
-    dist(robot.pos, state.player.pos) < before,
+    dist(robot.pos, state.players[0]!.pos) < before,
     'a siege attacker should pursue people after the wall is breached',
+  );
+}
+
+function testThreatTargetsNearestPlayer(): void {
+  const state = makeGame(113, 2);
+  state.base.wallHp = 0;
+  for (const survivor of state.survivors) survivor.status = 'waiting';
+  const [first, second] = state.players;
+  first!.pos = { x: state.base.pos.x - 180, y: state.base.pos.y };
+  second!.pos = { x: state.base.pos.x + 20, y: state.base.pos.y };
+  const threat = makeThreat(state, 0, { x: state.base.pos.x + 28, y: state.base.pos.y });
+  state.threats = [threat];
+  updateThreats(state, 0.05);
+  assert.equal(
+    threat.attackTargetId,
+    second!.id,
+    'a threat windup should lock onto the nearest exposed player identity',
   );
 }
 
 testAStarAndLargeSteps();
 testTraversalProfiles();
+testSweptPlayerCollision();
 testGeneratedRoutes();
 testThreatArrival();
 testLargeStepStopsAtWall();
@@ -411,7 +478,8 @@ testAttackWindup();
 testWindupCanMiss();
 testHunterPriority();
 testSiegeContinuesAfterBreach();
+testThreatTargetsNearestPlayer();
 
 console.log(
-  'AI smoke ok: navigation, wall bounds, jobs, recall, time-scale combat and threat tactics',
+  'AI smoke ok: swept collision, navigation, wall bounds, jobs, recall, multiplayer targeting, time-scale combat and threat tactics',
 );

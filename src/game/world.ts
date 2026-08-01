@@ -30,14 +30,11 @@ export function isTileTraversable(tile: number, flying = false): boolean {
   return tile !== Tile.Tree && tile !== Tile.Water && tile !== Tile.Wall;
 }
 
-export function isSolidAtPixel(tiles: Uint8Array, x: number, y: number, flying = false): boolean {
-  const tile = tileAt(tiles, Math.floor(x / CONFIG.tile), Math.floor(y / CONFIG.tile));
-  return !isTileTraversable(tile, flying);
-}
-
 /**
- * Axis-separated move so sliding along a wall feels right instead of sticking.
- * `radius` is the half-width of the entity's collision box.
+ * Sweeps an entity's collision box across every solid tile on its path. The
+ * first impact removes only the blocked component, then the remaining motion
+ * is swept again so diagonal movement slides along walls instead of sticking.
+ * `radius` is the half-width of the entity's axis-aligned collision box.
  */
 export function moveWithCollision(
   tiles: Uint8Array,
@@ -50,26 +47,149 @@ export function moveWithCollision(
   const limitX = CONFIG.mapW * CONFIG.tile - radius - 1;
   const limitY = CONFIG.mapH * CONFIG.tile - radius - 1;
 
-  if (dx !== 0) {
-    const nx = clamp(pos.x + dx, radius + 1, limitX);
-    const edge = dx > 0 ? nx + radius : nx - radius;
-    if (
-      !isSolidAtPixel(tiles, edge, pos.y - radius, flying) &&
-      !isSolidAtPixel(tiles, edge, pos.y + radius, flying)
-    ) {
-      pos.x = nx;
+  let remainingX = clamp(pos.x + dx, radius + 1, limitX) - pos.x;
+  let remainingY = clamp(pos.y + dy, radius + 1, limitY) - pos.y;
+
+  // One impact can leave one tangential component, and that component can hit
+  // one more wall. A third pass is a defensive bound for exact tile corners.
+  for (let pass = 0; pass < 3; pass++) {
+    if (Math.abs(remainingX) < SWEEP_EPSILON && Math.abs(remainingY) < SWEEP_EPSILON) break;
+    const hit = firstSweepHit(tiles, pos, remainingX, remainingY, radius, flying);
+    if (!hit) {
+      pos.x += remainingX;
+      pos.y += remainingY;
+      break;
+    }
+
+    const safeTime = Math.max(0, hit.time - SWEEP_EPSILON);
+    pos.x += remainingX * safeTime;
+    pos.y += remainingY * safeTime;
+    const remainingTime = 1 - hit.time;
+    remainingX = hit.normalX === 0 ? remainingX * remainingTime : 0;
+    remainingY = hit.normalY === 0 ? remainingY * remainingTime : 0;
+  }
+}
+
+const SWEEP_EPSILON = 1e-7;
+
+interface SweepHit {
+  time: number;
+  normalX: number;
+  normalY: number;
+}
+
+function firstSweepHit(
+  tiles: Uint8Array,
+  pos: Vec,
+  dx: number,
+  dy: number,
+  radius: number,
+  flying: boolean,
+): SweepHit | null {
+  const endX = pos.x + dx;
+  const endY = pos.y + dy;
+  const minTx = clamp(
+    Math.floor((Math.min(pos.x, endX) - radius) / CONFIG.tile),
+    0,
+    CONFIG.mapW - 1,
+  );
+  const maxTx = clamp(
+    Math.floor((Math.max(pos.x, endX) + radius) / CONFIG.tile),
+    0,
+    CONFIG.mapW - 1,
+  );
+  const minTy = clamp(
+    Math.floor((Math.min(pos.y, endY) - radius) / CONFIG.tile),
+    0,
+    CONFIG.mapH - 1,
+  );
+  const maxTy = clamp(
+    Math.floor((Math.max(pos.y, endY) + radius) / CONFIG.tile),
+    0,
+    CONFIG.mapH - 1,
+  );
+
+  let earliest: SweepHit | null = null;
+  for (let ty = minTy; ty <= maxTy; ty++) {
+    for (let tx = minTx; tx <= maxTx; tx++) {
+      if (isTileTraversable(tileAt(tiles, tx, ty), flying)) continue;
+      const hit = sweepPointAgainstBox(
+        pos,
+        dx,
+        dy,
+        tx * CONFIG.tile - radius,
+        ty * CONFIG.tile - radius,
+        (tx + 1) * CONFIG.tile + radius,
+        (ty + 1) * CONFIG.tile + radius,
+      );
+      if (!hit) continue;
+      if (!earliest || hit.time < earliest.time - SWEEP_EPSILON) {
+        earliest = hit;
+      } else if (Math.abs(hit.time - earliest.time) <= SWEEP_EPSILON) {
+        const earliestIsCorner = earliest.normalX !== 0 && earliest.normalY !== 0;
+        const hitIsCorner = hit.normalX !== 0 && hit.normalY !== 0;
+        // Expanded adjacent tiles overlap at their shared edge. A face hit on
+        // one tile is the real normal there; do not let the neighbouring tile's
+        // coincident corner hit incorrectly cancel tangential motion.
+        if (earliestIsCorner && !hitIsCorner) {
+          earliest.normalX = hit.normalX;
+          earliest.normalY = hit.normalY;
+        } else if (!earliestIsCorner && !hitIsCorner) {
+          if (hit.normalX !== 0) earliest.normalX = hit.normalX;
+          if (hit.normalY !== 0) earliest.normalY = hit.normalY;
+        }
+      }
     }
   }
-  if (dy !== 0) {
-    const ny = clamp(pos.y + dy, radius + 1, limitY);
-    const edge = dy > 0 ? ny + radius : ny - radius;
-    if (
-      !isSolidAtPixel(tiles, pos.x - radius, edge, flying) &&
-      !isSolidAtPixel(tiles, pos.x + radius, edge, flying)
-    ) {
-      pos.y = ny;
-    }
+  return earliest;
+}
+
+function sweepPointAgainstBox(
+  origin: Vec,
+  dx: number,
+  dy: number,
+  minX: number,
+  minY: number,
+  maxX: number,
+  maxY: number,
+): SweepHit | null {
+  const x = sweepAxis(origin.x, dx, minX, maxX);
+  const y = sweepAxis(origin.y, dy, minY, maxY);
+  if (!x || !y) return null;
+
+  const entry = Math.max(x.entry, y.entry);
+  const exit = Math.min(x.exit, y.exit);
+  if (
+    entry > exit + SWEEP_EPSILON ||
+    exit < -SWEEP_EPSILON ||
+    entry < -SWEEP_EPSILON ||
+    entry > 1 + SWEEP_EPSILON
+  ) {
+    return null;
   }
+
+  const corner = Math.abs(x.entry - y.entry) <= SWEEP_EPSILON;
+  return {
+    time: clamp(entry, 0, 1),
+    normalX: corner || x.entry > y.entry ? x.normal : 0,
+    normalY: corner || y.entry > x.entry ? y.normal : 0,
+  };
+}
+
+function sweepAxis(
+  origin: number,
+  delta: number,
+  min: number,
+  max: number,
+): { entry: number; exit: number; normal: number } | null {
+  if (Math.abs(delta) < SWEEP_EPSILON) {
+    if (origin < min - SWEEP_EPSILON || origin > max + SWEEP_EPSILON) return null;
+    return { entry: -Infinity, exit: Infinity, normal: 0 };
+  }
+  if (delta > 0) {
+    return { entry: (min - origin) / delta, exit: (max - origin) / delta, normal: -1 };
+  }
+  return { entry: (max - origin) / delta, exit: (min - origin) / delta, normal: 1 };
 }
 
 export function tileCenter(tx: number, ty: number): Vec {

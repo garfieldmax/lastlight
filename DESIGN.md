@@ -157,8 +157,8 @@ relabelled — do not rebuild it on every change, because each rebuild would cre
 another WebGL context for the preview and browsers cap those at about sixteen.
 
 Room to grow without touching gameplay: more hair styles, markings and extras
-(each is a list entry plus a few boxes), face options, and saving favourite
-characters to `localStorage`.
+(each is a list entry plus a few boxes), face options, and additional saved
+character slots. The current account owns one persisted character profile.
 
 ## Flying
 
@@ -203,7 +203,7 @@ flag rather than a new system.
    surviving the night.
 3. **More creator content.** Cheapest win in the whole project: each new hair
    style, marking or extra is a list entry plus a few boxes in `avatar.ts`, and
-   no gameplay is at risk. Saving favourite characters comes with it. Another
+   no gameplay is at risk. Additional saved character slots can come with it. Another
    body (bunny, wolf, robot) is roughly one `build*` function plus a species
    entry.
 4. **Feedback pass.** Add player/survivor death reactions and combat audio.
@@ -217,7 +217,8 @@ flag rather than a new system.
 6. **Second mode (mammal).** The cheapest of the two remaining modes: same
    systems, no apocalypse, food loop only. It tests whether the mode data model
    actually holds.
-7. **Save/load.** A run is currently lost on refresh.
+7. **Run save/load.** Account-owned character customization persists, but an
+   active shared run is currently lost when the server process restarts.
 
 ## Deliberately deferred
 

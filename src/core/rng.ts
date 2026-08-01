@@ -30,6 +30,11 @@ export class Rng {
   chance(p: number): boolean {
     return this.next() < p;
   }
+
+  /** Persist a stream between authoritative simulation ticks/rooms. */
+  snapshot(): number {
+    return this.state;
+  }
 }
 
 export function seedFromString(s: string): number {

@@ -15,6 +15,7 @@ export class Input {
   constructor(target: EventTarget = window) {
     target.addEventListener('keydown', (e) => {
       const ev = e as KeyboardEvent;
+      if (isTypingTarget(ev.target)) return;
       if (ev.repeat) return;
       const key = ev.code;
       this.down.add(key);
@@ -71,3 +72,8 @@ const BLOCKED = new Set([
   'Space',
   'Tab',
 ]);
+
+function isTypingTarget(target: EventTarget | null): boolean {
+  const element = target as HTMLElement | null;
+  return !!element?.closest('input, textarea, select, [contenteditable="true"]');
+}

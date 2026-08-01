@@ -3,27 +3,38 @@
   "private": true,
   "version": "0.0.1",
   "type": "module",
+  "engines": { "node": ">=22" },
   "description": "Survival prototype: ten minutes until the apocalypse begins.",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "dev": "tsx tools/dev.ts",
+    "dev:client": "vite",
+    "dev:server": "tsx watch server/index.ts",
+    "build": "npm run typecheck && vite build && npm run build:server",
+    "build:server": "esbuild server/index.ts --bundle --platform=node --format=esm --outfile=server-dist/index.mjs --external:better-sqlite3",
+    "start": "node server-dist/index.mjs",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
+    "server-test": "tsx server/server.test.ts",
     "ai-smoke": "tsx tools/ai-smoke.ts",
     "smoke": "tsx tools/smoke.ts",
     "shots": "tsx tools/shots.ts",
     "poses": "tsx tools/poses.ts",
-    "check": "npm run typecheck && npm run ai-smoke && npm run smoke && npm run shots && npm run poses"
+    "check": "npm run typecheck && npm run server-test && npm run ai-smoke && npm run smoke && npm run shots && npm run poses"
   },
   "devDependencies": {
+    "@types/better-sqlite3": "^7.6.13",
     "@types/node": "^26.1.2",
     "@types/three": "^0.185.1",
+    "@types/ws": "^8.18.1",
+    "esbuild": "^0.25.0",
     "puppeteer-core": "^25.4.0",
     "tsx": "^4.23.1",
     "typescript": "^5.6.3",
     "vite": "^5.4.10"
   },
   "dependencies": {
-    "three": "^0.185.1"
+    "better-sqlite3": "^12.4.1",
+    "three": "^0.185.1",
+    "ws": "^8.18.3"
   }
 }

@@ -13,6 +13,7 @@ function el<T extends HTMLElement>(id: string): T {
 export interface TimeState {
   timeScale: number;
   paused: boolean;
+  canControlTime: boolean;
 }
 
 export interface HudHandlers {
@@ -33,6 +34,7 @@ export class Hud {
   private scrap = el('stat-scrap');
   private meds = el('stat-meds');
   private people = el('stat-people');
+  private party = el('stat-party');
   private threats = el('stat-threats');
   private wall = el('stat-wall');
   private hpFill = el('hp-fill');
@@ -75,10 +77,15 @@ export class Hud {
     this.root.hidden = true;
   }
 
-  update(state: GameState, time: TimeState): void {
+  update(state: GameState, localPlayerId: string, time: TimeState): void {
+    const player = state.players.find((candidate) => candidate.id === localPlayerId);
+    if (!player) return;
     for (const btn of this.speedButtons) {
       btn.classList.toggle('active', !time.paused && Number(btn.dataset.speed) === time.timeScale);
+      btn.disabled = !time.canControlTime;
     }
+    this.pauseButton.disabled = !time.canControlTime;
+    this.debugButton.disabled = !time.canControlTime;
     this.pauseButton.classList.toggle('paused', time.paused);
     this.pauseButton.textContent = time.paused ? '▶' : '❚❚';
 
@@ -113,18 +120,19 @@ export class Hud {
     const home = homeSurvivors(state);
     const rescued = state.survivors.filter((s) => s.status !== 'waiting').length;
     this.people.textContent = `${home.length}/${rescued}`;
+    this.party.textContent = `${state.players.filter((candidate) => candidate.connected).length}/${state.players.length}`;
     this.threats.textContent = String(state.threats.length);
     this.wall.textContent =
       state.base.wallHp <= 0
         ? 'BREACHED'
         : `L${state.base.wallLevel} ${Math.round((state.base.wallHp / state.base.wallMaxHp) * 100)}%`;
 
-    const hpPct = (state.player.hp / state.player.maxHp) * 100;
+    const hpPct = (player.hp / player.maxHp) * 100;
     this.hpFill.style.width = `${hpPct}%`;
-    this.hpLabel.textContent = `HP ${Math.ceil(state.player.hp)}`;
+    this.hpLabel.textContent = `HP ${Math.ceil(player.hp)}`;
 
-    const cap = carryCapacity(state);
-    const carried = carriedTotal(state);
+    const cap = carryCapacity(player);
+    const carried = carriedTotal(player);
     this.carryFill.style.width = `${(carried / cap) * 100}%`;
     this.carryLabel.textContent = `Pack ${carried} / ${cap}`;
 
@@ -141,7 +149,7 @@ export class Hud {
       `<span>[2] Build <b>${counts.builder}</b></span>` +
       `<span>[3] Guard <b>${counts.guard}</b></span>`;
 
-    this.prompt.textContent = state.prompt ?? '';
+    this.prompt.textContent = player.prompt ?? '';
 
     const newest = state.log[0];
     if (newest && newest.at !== this.lastLogAt) {

@@ -10,10 +10,8 @@ import {
   navigate,
 } from '../navigation';
 import { pushLog } from '../state';
-import type { GameState, Survivor, Threat } from '../types';
+import type { GameState, Player, Survivor, Threat } from '../types';
 import { damagePlayer } from './player';
-
-const rng = new Rng(0xbeef);
 
 /** The chosen sub-threat is the bulk of every wave; the others season it. */
 function waveComposition(state: GameState): ThreatKind[] {
@@ -25,14 +23,21 @@ function waveComposition(state: GameState): ThreatKind[] {
 }
 
 export function spawnWave(state: GameState, count: number): void {
+  const rng = new Rng(state.runtime.threatRngState);
   const pool = waveComposition(state);
   const reachable = buildReachableMask(state.tiles, state.base.pos);
   for (let i = 0; i < count; i++) {
-    spawnThreat(state, rng.pick(pool), reachable);
+    spawnThreat(state, rng.pick(pool), reachable, rng);
   }
+  state.runtime.threatRngState = rng.snapshot();
 }
 
-function spawnThreat(state: GameState, kind: ThreatKind, reachable: Uint8Array): void {
+function spawnThreat(
+  state: GameState,
+  kind: ThreatKind,
+  reachable: Uint8Array,
+  rng: Rng,
+): void {
   const w = CONFIG.mapW * CONFIG.tile;
   const h = CONFIG.mapH * CONFIG.tile;
   const edge = rng.int(0, 4);
@@ -95,6 +100,7 @@ export function updateThreats(state: GameState, dt: number): void {
 interface Target {
   kind: 'player' | 'wall' | 'survivor';
   pos: Vec;
+  player?: Player;
   survivor?: Survivor;
 }
 
@@ -119,14 +125,21 @@ function pickTarget(state: GameState, t: Threat): Target {
         bestSurvivor = survivor;
       }
     }
-    const playerDistance = exposed(state.player.pos)
-      ? dist(t.pos, state.player.pos)
-      : Number.POSITIVE_INFINITY;
+    let bestPlayer: Player | null = null;
+    let playerDistance = aggro;
+    for (const player of state.players) {
+      if (player.hp <= 0 || !exposed(player.pos)) continue;
+      const distance = dist(t.pos, player.pos);
+      if (distance <= playerDistance) {
+        playerDistance = distance;
+        bestPlayer = player;
+      }
+    }
     if (t.kind.tactic === 'hunter' && bestSurvivor) {
       return { kind: 'survivor', pos: bestSurvivor.pos, survivor: bestSurvivor };
     }
-    if (playerDistance <= aggro && playerDistance <= survivorDistance) {
-      return { kind: 'player', pos: state.player.pos };
+    if (bestPlayer && playerDistance <= survivorDistance) {
+      return { kind: 'player', pos: bestPlayer.pos, player: bestPlayer };
     }
     if (bestSurvivor) {
       return { kind: 'survivor', pos: bestSurvivor.pos, survivor: bestSurvivor };
@@ -166,7 +179,7 @@ function updateAttack(
             if (state.base.wallHp === 0) pushLog(state, 'The wall is breached!', 'bad');
           }
         } else if (target.kind === 'player') {
-          damagePlayer(state, threat.kind.damage);
+          if (target.player) damagePlayer(state, target.player, threat.kind.damage);
         } else if (target.survivor && target.survivor.hp > 0) {
           target.survivor.hp -= threat.kind.damage;
           if (target.survivor.hp <= 0) {
@@ -186,15 +199,19 @@ function updateAttack(
     }
     threat.attackPending = true;
     threat.attackTargetKind = target.kind;
-    threat.attackTargetId = target.survivor?.id ?? null;
+    threat.attackTargetId = target.player?.id ?? target.survivor?.id ?? null;
     threat.attackTimer += CONFIG.threats.attackCooldown + threat.kind.attackWindup;
   }
 }
 
 function lockedAttackTarget(state: GameState, threat: Threat): Target | null {
   if (threat.attackTargetKind === 'wall') return { kind: 'wall', pos: state.base.pos };
-  if (threat.attackTargetKind === 'player') {
-    return { kind: 'player', pos: state.player.pos };
+  if (threat.attackTargetKind === 'player' && typeof threat.attackTargetId === 'string') {
+    const player =
+      state.players.find(
+        (candidate) => candidate.id === threat.attackTargetId && candidate.hp > 0,
+      ) ?? null;
+    if (player) return { kind: 'player', pos: player.pos, player };
   }
   if (threat.attackTargetKind === 'survivor' && threat.attackTargetId !== null) {
     const survivor =

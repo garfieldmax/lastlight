@@ -7,7 +7,7 @@ import {
   navigate,
   resetNavigation,
 } from '../navigation';
-import { pushLog } from '../state';
+import { playerById, pushLog } from '../state';
 import type { GameState, JobId, Survivor, SurvivorActivity, Threat } from '../types';
 import { Tile } from '../types';
 import { isTileTraversable, tileCenter } from '../world';
@@ -29,6 +29,7 @@ export function updateSurvivors(state: GameState, dt: number): void {
       followPlayer(state, survivor, dt);
       if (dist(survivor.pos, state.base.pos) <= baseRadius) {
         survivor.status = 'home';
+        survivor.followingPlayerId = null;
         survivor.activity = 'idle';
         survivor.workSite = null;
         resetNavigation(survivor.navigation);
@@ -44,14 +45,20 @@ export function updateSurvivors(state: GameState, dt: number): void {
 
 function followPlayer(state: GameState, survivor: Survivor, dt: number): void {
   survivor.activity = 'following';
-  const facingLength = Math.hypot(state.player.facing.x, state.player.facing.y) || 1;
-  const fx = state.player.facing.x / facingLength;
-  const fy = state.player.facing.y / facingLength;
+  const followed =
+    (survivor.followingPlayerId
+      ? playerById(state, survivor.followingPlayerId)
+      : null) ?? state.players.find((player) => player.hp > 0) ?? null;
+  if (!followed) return;
+  survivor.followingPlayerId = followed.id;
+  const facingLength = Math.hypot(followed.facing.x, followed.facing.y) || 1;
+  const fx = followed.facing.x / facingLength;
+  const fy = followed.facing.y / facingLength;
   const lane = ((survivor.id % 5) - 2) * 10;
   const trailing = CONFIG.navigation.followDistance + (survivor.id % 3) * 8;
   const target = {
-    x: state.player.pos.x - fx * trailing - fy * lane,
-    y: state.player.pos.y - fy * trailing + fx * lane,
+    x: followed.pos.x - fx * trailing - fy * lane,
+    y: followed.pos.y - fy * trailing + fx * lane,
   };
   navigate(
     state.tiles,

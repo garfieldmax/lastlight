@@ -56,6 +56,7 @@ canvas#game { display: block; width: 100%; height: 100%; }
 .stat.scrap b { color: var(--warn); }
 .stat.meds b { color: var(--bad); }
 .stat.people b { color: var(--accent); }
+.stat.party b { color: var(--good); }
 .stat.threats b { color: #ef758a; }
 .stat.low b, .stat.low i { color: var(--bad) !important; }
 
@@ -72,6 +73,7 @@ canvas#game { display: block; width: 100%; height: 100%; }
   min-width: 34px;
 }
 .time-controls button:hover { background: rgba(255, 255, 255, 0.14); color: var(--text); }
+.time-controls button:disabled { opacity: 0.35; cursor: default; }
 .time-controls button.active {
   border-color: var(--accent); background: rgba(127, 200, 232, 0.18); color: var(--text);
 }
@@ -131,7 +133,70 @@ canvas#game { display: block; width: 100%; height: 100%; }
 }
 #prompt:empty { display: none; }
 
+#network-debug {
+  position: absolute; right: 14px; bottom: 14px;
+  min-width: 305px; padding: 9px 11px;
+  border: 1px solid var(--line); border-radius: 7px;
+  background: rgba(5, 9, 12, 0.84); color: var(--muted);
+  font: 11px/1.55 ui-monospace, "Cascadia Mono", "SFMono-Regular", monospace;
+  font-variant-numeric: tabular-nums; white-space: pre;
+  text-align: left; text-shadow: 0 1px 2px #000;
+  backdrop-filter: blur(4px);
+}
+
 /* ---------- Menu ---------- */
+
+#auth, #lobby {
+  position: absolute; inset: 0; z-index: 5;
+  display: grid; place-items: center;
+  padding: 24px;
+  background: radial-gradient(circle at 50% 30%, #16202b, #080b0f 70%);
+}
+
+.account-card, .lobby-card {
+  width: min(100%, 480px);
+  padding: 28px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: 0 20px 70px rgba(0, 0, 0, 0.45);
+}
+
+.account-card h1, .lobby-card h1 { margin: 0 0 6px; font-size: 34px; }
+.account-card > p, .lobby-card > p { color: var(--muted); }
+.account-card label { display: flex; flex-direction: column; gap: 5px; margin-top: 14px; }
+.account-card label span {
+  color: var(--muted); font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase;
+}
+.account-card input, .invite-row input {
+  min-width: 0; background: rgba(0, 0, 0, 0.4); color: var(--text);
+  border: 1px solid var(--line); border-radius: 8px; padding: 11px 12px; font: inherit;
+}
+.account-actions { display: flex; gap: 10px; align-items: center; margin-top: 22px; flex-wrap: wrap; }
+.form-error { min-height: 1.3em; color: var(--bad) !important; font-size: 12px; }
+
+.invite-row { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+.lobby-members { display: grid; gap: 8px; margin: 22px 0; }
+.lobby-members > div {
+  position: relative; display: flex; flex-direction: column; gap: 2px;
+  padding: 11px 14px 11px 38px; border: 1px solid var(--line); border-radius: 9px;
+  background: rgba(255, 255, 255, 0.04);
+}
+.lobby-members small { color: var(--muted); }
+.lobby-members .empty-seat { color: var(--muted); border-style: dashed; }
+.presence {
+  position: absolute; left: 15px; top: 18px; width: 9px; height: 9px;
+  border-radius: 50%; background: var(--bad);
+}
+.presence.online { background: var(--good); box-shadow: 0 0 8px rgba(143, 208, 111, 0.65); }
+.waiting-host { color: var(--muted); }
+
+#network-status {
+  position: absolute; z-index: 20; left: 50%; top: 12px; transform: translateX(-50%);
+  max-width: min(90vw, 560px); padding: 8px 13px;
+  border: 1px solid rgba(224, 111, 138, 0.5); border-radius: 8px;
+  background: rgba(45, 15, 24, 0.94); color: #ffd8e1; font-size: 12px;
+}
 
 #menu {
   position: absolute; inset: 0;
@@ -173,6 +238,7 @@ button.primary {
   font: inherit; font-weight: 700; cursor: pointer;
 }
 button.primary:hover { filter: brightness(1.1); }
+button.primary:disabled { opacity: 0.45; cursor: default; filter: none; }
 
 input.seed {
   background: rgba(0, 0, 0, 0.4); border: 1px solid var(--line);

@@ -45,8 +45,9 @@ about a rewrite; run the ones that exist and read the images.
 ## Commands
 
 ```bash
-npm run dev        # vite dev server
+npm run dev        # Node + ws API and Vite client
 npm run typecheck  # tsc --noEmit, covers src/ and tools/
+npm run server-test # invite auth + two-player WebSocket + persistence integration
 npm run ai-smoke   # deterministic navigation + worker/combat simulation checks
 npm run smoke      # headless world check, 40 seeds (npm run smoke 5 for a quick one)
 npm run shots      # screenshots the real game in a real GL context -> .shots/
@@ -68,6 +69,12 @@ forage/recall and builder cycles, individual guard targeting, and combat cadence
 across time scales. Run it after touching navigation, movement, survivor jobs or
 threat AI.
 
+**`npm run server-test`** starts the real Node HTTP/WebSocket stack on an
+ephemeral port with an isolated SQLite database. It checks owner login, invited
+account creation, two authenticated room members, authoritative movement and
+profile persistence across a server restart. Run it after touching `server/`,
+`src/net/`, account UI or multiplayer state ownership.
+
 **`npm run smoke`** builds a world and every render subsystem for 40 seeds under
 Node with a DOM shim (`tools/dom-shim.ts`). It asserts terrain relief and slope
 stay inside the budget exported from `src/render/terrain.ts`, the base yard is
@@ -77,9 +84,10 @@ generation, or anything instanced.
 
 **`npm run shots`** starts Vite in-process, drives headless Chrome through the
 menu and creator into a real run, and writes two representative PNGs to
-`.shots/`: a daylight world overview and a close night fight containing every
-threat type and avatar body. **Then read the PNGs.** It fails the run on any
-browser console error, which is the only way to catch a broken shader.
+`.shots/`: the creator and multiplayer lobby, a daylight world overview, and a
+close night fight containing every threat type and avatar body. **Then read the
+PNGs.** It fails the run on any browser console error, which is the only way to
+catch a broken shader.
 
 Run `shots` after any change under `src/render/`, and actually look at the
 images — the last pass had three bugs that every automated check passed:

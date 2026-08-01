@@ -251,7 +251,7 @@ export function navigate(
       break;
     }
 
-    const amount = Math.min(remaining, distance, CONFIG.navigation.maxMoveStep);
+    const amount = Math.min(remaining, distance);
     const beforeX = pos.x;
     const beforeY = pos.y;
     moveWithCollision(

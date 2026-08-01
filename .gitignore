@@ -1,6 +1,10 @@
 node_modules/
 dist/
+server-dist/
 .vite/
 .shots/
+.tmp-tests/
+data/
+.env
 *.local
 .DS_Store

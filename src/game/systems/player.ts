@@ -1,9 +1,17 @@
-import type { Input } from '../../core/input';
 import { dist } from '../../core/math';
 import { CONFIG } from '../config';
 import { resetNavigation } from '../navigation';
 import { carriedTotal, carryCapacity, homeSurvivors, pushLog } from '../state';
-import type { Container, GameState, JobId, ResourceId, Survivor } from '../types';
+import type {
+  Container,
+  GameState,
+  JobId,
+  Player,
+  PlayerAction,
+  PlayerCommand,
+  ResourceId,
+  Survivor,
+} from '../types';
 import { moveWithCollision } from '../world';
 
 const PLAYER_RADIUS = 10;
@@ -13,14 +21,19 @@ const RESOURCE_LABEL: Record<ResourceId, string> = {
   meds: 'meds',
 };
 
-export function updatePlayer(state: GameState, input: Input, dt: number): void {
-  const p = state.player;
+export function updatePlayer(
+  state: GameState,
+  p: Player,
+  command: PlayerCommand,
+  dt: number,
+): void {
+  if (p.hp <= 0) return;
   p.attackTimer = Math.max(0, p.attackTimer - dt);
   p.invulnTimer = Math.max(0, p.invulnTimer - dt);
   // Before input, so a swing started this frame lands on a later one.
-  resolveSwing(state);
+  resolveSwing(state, p);
 
-  const axis = input.axis();
+  const axis = command.move;
   if (axis.x !== 0 || axis.y !== 0) {
     p.facing = axis;
     const speed = CONFIG.player.speed * p.species.speed;
@@ -33,18 +46,22 @@ export function updatePlayer(state: GameState, input: Input, dt: number): void {
       p.species.flies === true,
     );
     // Moving cancels a search in progress.
-    if (p.searchTargetId !== null) resetSearch(state);
+    if (p.searchTargetId !== null) resetSearch(p);
   }
 
-  if (input.wasPressed('Space')) attack(state);
+  if (hasAction(command, 'attack')) attack(p);
 
   const inBase = dist(p.pos, state.base.pos) <= CONFIG.base.radiusTiles * CONFIG.tile;
-  const container = nearestContainer(state);
-  const survivor = nearestWaitingSurvivor(state);
+  const container = nearestContainer(state, p);
+  const survivor = nearestWaitingSurvivor(state, p);
 
-  handleInteract(state, input, dt, { inBase, container, survivor });
-  handleBaseCommands(state, input, inBase);
-  updatePrompt(state, { inBase, container, survivor });
+  handleInteract(state, p, command, dt, { inBase, container, survivor });
+  handleBaseCommands(state, p, command, inBase);
+  updatePrompt(p, { inBase, container, survivor });
+}
+
+function hasAction(command: PlayerCommand, action: PlayerAction): boolean {
+  return command.actions.includes(action);
 }
 
 interface Context {
@@ -53,9 +70,14 @@ interface Context {
   survivor: Survivor | null;
 }
 
-function handleInteract(state: GameState, input: Input, dt: number, ctx: Context): void {
-  const p = state.player;
-  const holdingE = input.isDown('KeyE');
+function handleInteract(
+  state: GameState,
+  p: Player,
+  command: PlayerCommand,
+  dt: number,
+  ctx: Context,
+): void {
+  const holdingE = command.interactHeld;
 
   if (ctx.container && holdingE) {
     if (p.searchTargetId !== ctx.container.id) {
@@ -64,18 +86,19 @@ function handleInteract(state: GameState, input: Input, dt: number, ctx: Context
     }
     p.searchProgress += dt;
     if (p.searchProgress >= CONFIG.loot.searchSeconds) {
-      collect(state, ctx.container);
-      resetSearch(state);
+      collect(state, p, ctx.container);
+      resetSearch(p);
     }
     return;
   }
 
-  if (p.searchTargetId !== null) resetSearch(state);
+  if (p.searchTargetId !== null) resetSearch(p);
 
-  if (!input.wasPressed('KeyE')) return;
+  if (!hasAction(command, 'interact')) return;
 
   if (ctx.survivor) {
     ctx.survivor.status = 'following';
+    ctx.survivor.followingPlayerId = p.id;
     ctx.survivor.activity = 'following';
     ctx.survivor.workSite = null;
     resetNavigation(ctx.survivor.navigation);
@@ -83,54 +106,58 @@ function handleInteract(state: GameState, input: Input, dt: number, ctx: Context
     return;
   }
 
-  if (ctx.inBase) deposit(state);
+  if (ctx.inBase) deposit(state, p);
 }
 
-function handleBaseCommands(state: GameState, input: Input, inBase: boolean): void {
+function handleBaseCommands(
+  state: GameState,
+  p: Player,
+  command: PlayerCommand,
+  inBase: boolean,
+): void {
   if (!inBase) return;
 
-  if (input.wasPressed('KeyR')) reinforce(state);
-  if (input.wasPressed('KeyH')) heal(state);
-  if (input.wasPressed('Digit1')) assignJob(state, 'forager');
-  if (input.wasPressed('Digit2')) assignJob(state, 'builder');
-  if (input.wasPressed('Digit3')) assignJob(state, 'guard');
+  if (hasAction(command, 'reinforce')) reinforce(state);
+  if (hasAction(command, 'heal')) heal(state, p);
+  if (hasAction(command, 'job-forager')) assignJob(state, 'forager');
+  if (hasAction(command, 'job-builder')) assignJob(state, 'builder');
+  if (hasAction(command, 'job-guard')) assignJob(state, 'guard');
 }
 
-function updatePrompt(state: GameState, ctx: Context): void {
-  const p = state.player;
+function updatePrompt(p: Player, ctx: Context): void {
   if (ctx.container) {
     const pct = Math.floor((p.searchProgress / CONFIG.loot.searchSeconds) * 100);
-    state.prompt =
+    p.prompt =
       p.searchTargetId === ctx.container.id
         ? `Searching… ${pct}%`
         : `[E] Search — ${ctx.container.amount} ${RESOURCE_LABEL[ctx.container.kind]}`;
     return;
   }
   if (ctx.survivor) {
-    state.prompt = `[E] Rescue ${ctx.survivor.name}`;
+    p.prompt = `[E] Rescue ${ctx.survivor.name}`;
     return;
   }
   if (ctx.inBase) {
-    state.prompt =
-      carriedTotal(state) > 0
+    p.prompt =
+      carriedTotal(p) > 0
         ? '[E] Unload  ·  [R] Reinforce  ·  [1/2/3] Jobs'
         : '[R] Reinforce  ·  [H] Use meds  ·  [1/2/3] Jobs';
     return;
   }
-  state.prompt = null;
+  p.prompt = null;
 }
 
-function resetSearch(state: GameState): void {
-  state.player.searchTargetId = null;
-  state.player.searchProgress = 0;
+function resetSearch(player: Player): void {
+  player.searchTargetId = null;
+  player.searchProgress = 0;
 }
 
-function nearestContainer(state: GameState): Container | null {
+function nearestContainer(state: GameState, player: Player): Container | null {
   let best: Container | null = null;
   let bestD = CONFIG.player.interactRange;
   for (const c of state.containers) {
     if (c.searched) continue;
-    const d = dist(c.pos, state.player.pos);
+    const d = dist(c.pos, player.pos);
     if (d < bestD) {
       bestD = d;
       best = c;
@@ -139,12 +166,12 @@ function nearestContainer(state: GameState): Container | null {
   return best;
 }
 
-function nearestWaitingSurvivor(state: GameState): Survivor | null {
+function nearestWaitingSurvivor(state: GameState, player: Player): Survivor | null {
   let best: Survivor | null = null;
   let bestD = CONFIG.player.interactRange;
   for (const s of state.survivors) {
     if (s.status !== 'waiting') continue;
-    const d = dist(s.pos, state.player.pos);
+    const d = dist(s.pos, player.pos);
     if (d < bestD) {
       bestD = d;
       best = s;
@@ -153,23 +180,23 @@ function nearestWaitingSurvivor(state: GameState): Survivor | null {
   return best;
 }
 
-function collect(state: GameState, container: Container): void {
-  const free = carryCapacity(state) - carriedTotal(state);
+function collect(state: GameState, player: Player, container: Container): void {
+  const free = carryCapacity(player) - carriedTotal(player);
   if (free <= 0) {
     pushLog(state, 'Your pack is full.', 'bad');
     return;
   }
   const taken = Math.min(free, container.amount);
-  state.player.carrying[container.kind] += taken;
+  player.carrying[container.kind] += taken;
   container.amount -= taken;
   if (container.amount <= 0) container.searched = true;
   pushLog(state, `+${taken} ${RESOURCE_LABEL[container.kind]}`, 'good');
   if (container.amount > 0) pushLog(state, 'No room for the rest.', 'bad');
 }
 
-function deposit(state: GameState): void {
-  const c = state.player.carrying;
-  const total = carriedTotal(state);
+function deposit(state: GameState, player: Player): void {
+  const c = player.carrying;
+  const total = carriedTotal(player);
   if (total <= 0) return;
   state.store.food += c.food;
   state.store.scrap += c.scrap;
@@ -198,8 +225,7 @@ function reinforce(state: GameState): void {
   pushLog(state, `Walls reinforced to level ${base.wallLevel}.`, 'good');
 }
 
-function heal(state: GameState): void {
-  const p = state.player;
+function heal(state: GameState, p: Player): void {
   if (state.store.meds < 1) {
     pushLog(state, 'No medicine left.', 'bad');
     return;
@@ -232,15 +258,16 @@ function assignJob(state: GameState, job: JobId): void {
   pushLog(state, `${picked.name} is now a ${job}.`, 'info');
 }
 
-export function damagePlayer(state: GameState, amount: number): void {
-  const p = state.player;
+export function damagePlayer(state: GameState, p: Player, amount: number): void {
   if (p.invulnTimer > 0) return;
   p.hp -= amount;
   p.invulnTimer = CONFIG.player.hurtInvuln;
   if (p.hp <= 0) {
     p.hp = 0;
-    state.phase = 'over';
-    state.gameOverReason = 'You died out there.';
+    if (state.players.every((player) => player.hp <= 0)) {
+      state.phase = 'over';
+      state.gameOverReason = 'Everyone died out there.';
+    }
   }
 }
 
@@ -250,16 +277,14 @@ export function damagePlayer(state: GameState, amount: number): void {
  * are picked at contact rather than on the press, which means a swing can miss
  * something that walked away from it.
  */
-function attack(state: GameState): void {
-  const p = state.player;
+function attack(p: Player): void {
   if (p.attackTimer > 0) return;
   p.attackTimer = CONFIG.player.attackCooldown;
   p.attackPending = true;
 }
 
 /** Called every tick: lands the pending hit once the wind-up has elapsed. */
-export function resolveSwing(state: GameState): void {
-  const p = state.player;
+export function resolveSwing(state: GameState, p: Player): void {
   if (!p.attackPending) return;
   const elapsed = CONFIG.player.attackCooldown - p.attackTimer;
   if (elapsed < CONFIG.player.attackWindup) return;

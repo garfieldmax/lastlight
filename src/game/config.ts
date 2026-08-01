@@ -79,8 +79,6 @@ export const CONFIG = {
   },
 
   navigation: {
-    /** AI collision is sampled in short moves so ×16 cannot tunnel through a tile. */
-    maxMoveStep: 8,
     waypointRadius: 3,
     repathSeconds: 0.35,
     stuckSeconds: 0.5,

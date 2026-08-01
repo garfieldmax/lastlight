@@ -28,7 +28,7 @@ export interface CreatorResult {
 }
 
 export interface CreatorHandle {
-  open(mode: Mode): void;
+  open(mode: Mode, initial?: CreatorResult): void;
   close(): void;
 }
 
@@ -245,8 +245,12 @@ export function mountCreator(
   };
 
   return {
-    open(nextMode: Mode): void {
+    open(nextMode: Mode, initial?: CreatorResult): void {
       mode = nextMode;
+      if (initial) {
+        speciesId = initial.speciesId;
+        appearance = { ...initial.appearance };
+      }
       const species =
         nextMode.species.find((s) => s.id === speciesId) ?? nextMode.species[0];
       speciesId = species?.id ?? '';

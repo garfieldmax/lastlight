@@ -1,4 +1,3 @@
-import type { Input } from '../core/input';
 import { CONFIG, NIGHT_START } from './config';
 import { resetNavigation } from './navigation';
 import { pushLog } from './state';
@@ -6,20 +5,26 @@ import { updateBase } from './systems/base';
 import { updatePlayer } from './systems/player';
 import { updateSurvivors } from './systems/survivors';
 import { spawnWave, updateThreats } from './systems/threats';
-import type { GameState, JobId, ResourceId } from './types';
+import type { GameState, JobId, PlayerCommand, ResourceId } from './types';
 import { findOpenNear } from './world';
 
-let trickleCarry = 0;
+const IDLE_COMMAND: PlayerCommand = {
+  move: { x: 0, y: 0 },
+  interactHeld: false,
+  actions: [],
+};
 
-export function resetGameSystems(): void {
-  trickleCarry = 0;
-}
-
-export function updateGame(state: GameState, input: Input, dt: number): void {
+export function updateGame(
+  state: GameState,
+  commands: ReadonlyMap<string, PlayerCommand>,
+  dt: number,
+): void {
   if (state.phase === 'over') return;
 
   state.elapsed += dt;
-  updatePlayer(state, input, dt);
+  for (const player of state.players) {
+    updatePlayer(state, player, commands.get(player.id) ?? IDLE_COMMAND, dt);
+  }
   updateSurvivors(state, dt);
 
   if (state.phase === 'prep') {
@@ -101,9 +106,9 @@ function updateClock(state: GameState, dt: number): void {
   }
 
   if (!state.night) {
-    trickleCarry += (CONFIG.threats.dayTricklePerMin * dt) / 60;
-    while (trickleCarry >= 1) {
-      trickleCarry -= 1;
+    state.runtime.trickleCarry += (CONFIG.threats.dayTricklePerMin * dt) / 60;
+    while (state.runtime.trickleCarry >= 1) {
+      state.runtime.trickleCarry -= 1;
       spawnWave(state, 1);
     }
   }

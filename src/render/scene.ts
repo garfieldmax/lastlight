@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { clamp, type Vec } from '../core/math';
+import { seedFromString } from '../core/rng';
 import { CONFIG, NIGHT_START } from '../game/config';
-import type { Container, GameState, ResourceId, Threat } from '../game/types';
+import type { Container, GameState, Player, ResourceId, Threat } from '../game/types';
 import { animateAvatar, buildAvatar, disposeAvatar, type Avatar } from './avatar';
 import { IMPACT_T } from './clips';
 import { buildVillage, type Village } from './buildings';
@@ -106,9 +107,9 @@ export class SceneRenderer {
 
   private avatars = new Map<number, Tracked<Avatar>>();
   private threats = new Map<number, Tracked<ThreatModel>>();
-  private player: Tracked<Avatar> | null = null;
+  private players = new Map<string, Tracked<Avatar>>();
 
-  private builtFor: GameState | null = null;
+  private builtForId: string | null = null;
   private zoom = 1;
   /** Camera yaw, driven by right-drag. Read by `main.ts` to steer movement. */
   private yaw = 0;
@@ -238,8 +239,11 @@ export class SceneRenderer {
     this.camera.updateProjectionMatrix();
   }
 
-  draw(state: GameState): void {
-    if (this.builtFor !== state) this.buildWorld(state);
+  draw(state: GameState, localPlayerId: string): void {
+    if (this.builtForId !== state.id) this.buildWorld(state);
+    const localPlayer =
+      state.players.find((player) => player.id === localPlayerId) ?? state.players[0];
+    if (!localPlayer) return;
 
     const now = performance.now();
     const dt = Math.min((now - this.lastFrame) / 1000, 0.1);
@@ -250,8 +254,8 @@ export class SceneRenderer {
     this.lastSimElapsed = state.elapsed;
     this.motionTime += motionDt;
 
-    this.updateLighting(state);
-    this.syncPlayer(state, elapsed, dt, motionDt);
+    this.updateLighting(state, localPlayer);
+    this.syncPlayers(state, elapsed, dt, motionDt);
     this.syncSurvivors(state, elapsed, dt, motionDt);
     this.syncThreats(state, elapsed, dt, motionDt);
     this.syncContainers(state);
@@ -265,9 +269,9 @@ export class SceneRenderer {
       state.base.wallMaxHp,
       this.skySample.darkness,
     );
-    this.village?.update(state.player.pos.x / U, state.player.pos.y / U, dt);
+    this.village?.update(localPlayer.pos.x / U, localPlayer.pos.y / U, dt);
     this.updateInteriorLight(dt);
-    this.updateCamera(state, dt);
+    this.updateCamera(localPlayer, dt);
     this.sky.update(this.skySample, this.sunDir, elapsed);
 
     this.renderer.render(this.scene, this.camera);
@@ -349,7 +353,7 @@ export class SceneRenderer {
 
     this.motionTime = state.elapsed;
     this.lastSimElapsed = state.elapsed;
-    this.builtFor = state;
+    this.builtForId = state.id;
   }
 
   private clearWorld(): void {
@@ -388,11 +392,11 @@ export class SceneRenderer {
     }
     this.threats.clear();
     this.containerMeshes.clear();
-    if (this.player) {
-      this.scene.remove(this.player.model.root);
-      disposeAvatar(this.player.model);
-      this.player = null;
+    for (const tracked of this.players.values()) {
+      this.scene.remove(tracked.model.root);
+      disposeAvatar(tracked.model);
     }
+    this.players.clear();
   }
 
   // ---------------------------------------------------------------- dynamic
@@ -401,45 +405,64 @@ export class SceneRenderer {
     return this.terrain?.heightAt(pos.x / U, pos.y / U) ?? 0;
   }
 
-  private syncPlayer(state: GameState, elapsed: number, dt: number, motionDt: number): void {
-    if (!this.player) {
-      const avatar = buildAvatar(state.setup.appearance);
-      this.scene.add(avatar.root);
-      this.player = track(avatar, state.player.pos);
+  private syncPlayers(
+    state: GameState,
+    elapsed: number,
+    dt: number,
+    motionDt: number,
+  ): void {
+    const present = new Set<string>();
+    for (const player of state.players) {
+      present.add(player.id);
+      let tracked = this.players.get(player.id);
+      if (!tracked) {
+        const avatar = buildAvatar(player.appearance);
+        this.scene.add(avatar.root);
+        tracked = track(avatar, player.pos);
+        this.players.set(player.id, tracked);
+      }
+      const step = this.advance(tracked, player.pos, dt, tracked.model.strideScale);
+      tracked.model.root.position.set(
+        player.pos.x / U,
+        this.groundAt(player.pos),
+        player.pos.y / U,
+      );
+      if (step.moving || player.attackPending) {
+        tracked.model.root.rotation.y = Math.atan2(player.facing.x, player.facing.y);
+      }
+      const attackProgress = this.advanceAttack(
+        tracked,
+        player.attackTimer,
+        CONFIG.player.attackWindup,
+        motionDt,
+      );
+      const staggerFloor = CONFIG.player.hurtInvuln - CONFIG.animation.hitStaggerSeconds;
+      const hurtAmount =
+        player.invulnTimer > staggerFloor
+          ? (player.invulnTimer - staggerFloor) / CONFIG.animation.hitStaggerSeconds
+          : 0;
+      const searchProgress =
+        player.searchTargetId !== null
+          ? clamp(player.searchProgress / CONFIG.loot.searchSeconds, 0, 1)
+          : null;
+      const timeOffset = (seedFromString(player.id) / 0x100000000) * 10;
+      animateAvatar(tracked.model, {
+        walkPhase: tracked.phase,
+        moveWeight: tracked.moveWeight,
+        motionTime: this.motionTime + timeOffset,
+        idleTime: elapsed + timeOffset,
+        attackProgress,
+        searchProgress,
+        workProgress: null,
+        hurtAmount,
+      });
     }
-    const t = this.player;
-    this.advance(t, state.player.pos, dt, t.model.strideScale);
-    t.model.root.position.set(
-      state.player.pos.x / U,
-      this.groundAt(state.player.pos),
-      state.player.pos.y / U,
-    );
-    t.model.root.rotation.y = Math.atan2(state.player.facing.x, state.player.facing.y);
-    const attackProgress = this.advanceAttack(
-      t,
-      state.player.attackTimer,
-      CONFIG.player.attackWindup,
-      motionDt,
-    );
-    const staggerFloor = CONFIG.player.hurtInvuln - CONFIG.animation.hitStaggerSeconds;
-    const hurtAmount =
-      state.player.invulnTimer > staggerFloor
-        ? (state.player.invulnTimer - staggerFloor) / CONFIG.animation.hitStaggerSeconds
-        : 0;
-    const searchProgress =
-      state.player.searchTargetId !== null
-        ? clamp(state.player.searchProgress / CONFIG.loot.searchSeconds, 0, 1)
-        : null;
-    animateAvatar(t.model, {
-      walkPhase: t.phase,
-      moveWeight: t.moveWeight,
-      motionTime: this.motionTime,
-      idleTime: elapsed,
-      attackProgress,
-      searchProgress,
-      workProgress: null,
-      hurtAmount,
-    });
+    for (const [id, tracked] of this.players) {
+      if (present.has(id)) continue;
+      this.scene.remove(tracked.model.root);
+      disposeAvatar(tracked.model);
+      this.players.delete(id);
+    }
   }
 
   private syncSurvivors(
@@ -685,7 +708,9 @@ export class SceneRenderer {
   private threatAttackTarget(state: GameState, threat: Threat): Vec | null {
     if (!threat.attackPending) return null;
     if (threat.attackTargetKind === 'wall') return state.base.pos;
-    if (threat.attackTargetKind === 'player') return state.player.pos;
+    if (threat.attackTargetKind === 'player' && typeof threat.attackTargetId === 'string') {
+      return state.players.find((player) => player.id === threat.attackTargetId)?.pos ?? null;
+    }
     if (threat.attackTargetKind === 'survivor' && threat.attackTargetId !== null) {
       return state.survivors.find((s) => s.id === threat.attackTargetId)?.pos ?? null;
     }
@@ -767,10 +792,10 @@ export class SceneRenderer {
     return { kind, progress };
   }
 
-  private updateCamera(state: GameState, dt: number): void {
-    const px = state.player.pos.x / U;
-    const pz = state.player.pos.y / U;
-    const ground = this.groundAt(state.player.pos);
+  private updateCamera(player: Player, dt: number): void {
+    const px = player.pos.x / U;
+    const pz = player.pos.y / U;
+    const ground = this.groundAt(player.pos);
     const z = this.zoom;
 
     // Playing framing is unchanged at normal zoom. Past that the camera pulls
@@ -810,16 +835,16 @@ export class SceneRenderer {
     }
   }
 
-  private updateLighting(state: GameState): void {
+  private updateLighting(state: GameState, player: Player): void {
     const t = state.phase === 'prep' ? 0.35 : state.dayProgress;
     // The world sours as the nights stack up.
     const ash = clamp((state.nightsSurvived - 2) / 7, 0, 0.7);
     const sample = sampleSky(t, ash, this.skySample);
     const darkness = sample.darkness;
 
-    const px = state.player.pos.x / U;
-    const pz = state.player.pos.y / U;
-    const ground = this.groundAt(state.player.pos);
+    const px = player.pos.x / U;
+    const pz = player.pos.y / U;
+    const ground = this.groundAt(player.pos);
 
     // The sun goes all the way round, so at night it is genuinely below the
     // horizon and the sky shader can put the moon opposite it.

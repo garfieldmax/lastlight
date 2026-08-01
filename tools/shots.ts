@@ -14,17 +14,42 @@
  * Needs a Chrome or Edge install. Set CHROME_PATH if it is somewhere unusual.
  */
 
-import { mkdirSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { createLastlightServer } from '../server/index';
 import { startHarness } from './browser';
 
 const SEED = process.argv[2] ?? 'lastlight';
 const OUT = '.shots';
 const PORT = 5199;
+const API_PORT = 5200;
+const TEMP_ROOT = resolve('.tmp-tests');
 
 rmSync(OUT, { recursive: true, force: true });
 mkdirSync(OUT, { recursive: true });
+mkdirSync(TEMP_ROOT, { recursive: true });
+const temp = mkdtempSync(join(TEMP_ROOT, 'shots-'));
 
-const { page, wait, finish } = await startHarness({ port: PORT });
+const app = await createLastlightServer({
+  port: API_PORT,
+  host: '127.0.0.1',
+  dataPath: resolve(temp, 'lastlight.sqlite'),
+  staticDir: null,
+  publicOrigin: `http://localhost:${PORT}`,
+  ownerUsername: 'shots',
+  ownerPassword: 'shots-passphrase',
+  quiet: true,
+});
+await app.listen();
+
+const { page, wait, finish } = await startHarness({
+  port: PORT,
+  proxyTarget: `http://127.0.0.1:${API_PORT}`,
+  afterClose: async () => {
+    await app.close();
+    rmSync(temp, { recursive: true, force: true });
+  },
+});
 
 const shoot = async (name: string, settleMs = 700): Promise<void> => {
   await wait(settleMs);
@@ -52,8 +77,12 @@ const scroll = async (clicks: number): Promise<void> => {
 
 await page.goto(`http://localhost:${PORT}/`, { waitUntil: 'networkidle0' });
 
-// Menu -> creator -> run.
-await page.waitForSelector('#next');
+// Account -> menu -> creator -> solo room (the same authoritative multiplayer path).
+await page.waitForSelector('#account-username', { visible: true });
+await page.type('#account-username', 'shots');
+await page.type('#account-password', 'shots-passphrase');
+await page.click('[data-account-action="login"]');
+await page.waitForSelector('#next', { visible: true });
 await page.type('#seed', SEED);
 await page.click('#next');
 await page.waitForSelector('[data-act="begin"]', { visible: true });
@@ -63,8 +92,33 @@ await wait(800);
 // character you do not get, so it is worth a frame of its own.
 await shoot('00-creator', 400);
 await page.click('[data-act="begin"]');
+await page.waitForSelector('#start-shared-run', { visible: true });
+await shoot('00-lobby', 200);
+await page.click('#start-shared-run');
 await page.waitForFunction('!!window.game', { timeout: 15000 });
 await wait(1500);
+
+// State snapshots must not resize the WebGL backbuffer. Resizing is an entry
+// transition (plus real window resize), not part of the 20 Hz network path.
+await page.evaluate(() => {
+  const debug = window as unknown as {
+    renderer: { resize(): void };
+    snapshotResizeCalls: number;
+  };
+  const resize = debug.renderer.resize.bind(debug.renderer);
+  debug.snapshotResizeCalls = 0;
+  debug.renderer.resize = () => {
+    debug.snapshotResizeCalls++;
+    resize();
+  };
+});
+await wait(250);
+const snapshotResizeCalls = await page.evaluate(
+  () => (window as unknown as { snapshotResizeCalls: number }).snapshotResizeCalls,
+);
+if (snapshotResizeCalls !== 0) {
+  throw new Error(`state snapshots resized the WebGL backbuffer ${snapshotResizeCalls} time(s)`);
+}
 
 console.log(`\nseed "${SEED}"`);
 
@@ -76,6 +130,8 @@ await scroll(-7);
 
 // A close night fight covers the alternate palette, breached perimeter, player
 // bash, every enemy model/effect, and the guard attacks for all avatar bodies.
+await page.click('#pause-btn');
+await wait(250);
 await pose(`(g) => {
   const center = { x: g.base.pos.x + 250, y: g.base.pos.y };
   const kinds = [
@@ -87,10 +143,11 @@ await pose(`(g) => {
   g.dayProgress = 0.85;
   g.nightsSurvived = 3;
   g.base.wallHp = 0;
-  g.player.pos.x = center.x + 130;
-  g.player.pos.y = center.y;
-  g.player.facing.x = -1;
-  g.player.facing.y = 0;
+  const player = g.players[0];
+  player.pos.x = center.x + 130;
+  player.pos.y = center.y;
+  player.facing.x = -1;
+  player.facing.y = 0;
   g.threats = kinds.map((kind, i) => ({
     id: 9000 + i,
     kind,
@@ -99,7 +156,7 @@ await pose(`(g) => {
     attackTimer: 1 + kind.attackWindup * 0.5,
     attackPending: true,
     attackTargetKind: 'player',
-    attackTargetId: null,
+    attackTargetId: player.id,
     attackImpactSerial: 0,
     hurtTimer: i === 0 ? 0.12 : 0,
   }));
@@ -120,7 +177,7 @@ await pose(`(g) => {
 }`);
 await wait(250);
 await pose(`(g) => {
-  g.player.attackTimer = 0.2;
+  g.players[0].attackTimer = 0.2;
   g.threats.forEach((t, i) => {
     t.pos.x += 27;
     if (i === 1) {

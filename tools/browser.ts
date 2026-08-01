@@ -54,6 +54,10 @@ export interface HarnessOptions {
   height?: number;
   /** Console text to treat as noise rather than a problem. */
   ignore?: string[];
+  /** Optional app server used by Vite's HTTP/WebSocket proxy. */
+  proxyTarget?: string;
+  /** Cleanup owned by the caller, run after browser and Vite close. */
+  afterClose?: () => Promise<void>;
 }
 
 export async function startHarness({
@@ -61,9 +65,23 @@ export async function startHarness({
   width = 1440,
   height = 900,
   ignore = [],
+  proxyTarget,
+  afterClose,
 }: HarnessOptions): Promise<Harness> {
   const server = await createServer({
-    server: { port, strictPort: true },
+    // Harnesses provide their complete server config. Loading vite.config.ts
+    // here would leak the normal dev proxy into the standalone pose capture.
+    configFile: false,
+    server: {
+      port,
+      strictPort: true,
+      proxy: proxyTarget
+        ? {
+            '/api': proxyTarget,
+            '/ws': { target: proxyTarget.replace(/^http/, 'ws'), ws: true },
+          }
+        : {},
+    },
     logLevel: 'warn',
   });
   await server.listen();
@@ -108,6 +126,7 @@ export async function startHarness({
     async finish() {
       await browser.close();
       await server.close();
+      await afterClose?.();
       if (problems.length > 0) {
         console.error(`\n${problems.length} console problem(s):\n${problems.join('\n')}`);
         process.exit(1);

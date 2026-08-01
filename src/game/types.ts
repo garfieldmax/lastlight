@@ -89,6 +89,8 @@ export interface Survivor {
   hp: number;
   /** `waiting` = still out in the world, `following` = escorted, `home` = in the base. */
   status: 'waiting' | 'following' | 'home';
+  /** The player who rescued this survivor; only meaningful while following. */
+  followingPlayerId: string | null;
   job: JobId;
   activity: SurvivorActivity;
   activityTimer: number;
@@ -110,7 +112,7 @@ export interface Threat {
   /** True during the telegraphed portion of an attack cycle. */
   attackPending: boolean;
   attackTargetKind: 'wall' | 'player' | 'survivor' | null;
-  attackTargetId: number | null;
+  attackTargetId: string | number | null;
   /** Monotonic event counter used to trigger impact/recovery visuals. */
   attackImpactSerial: number;
   /** Rendered flash when damaged. */
@@ -126,6 +128,11 @@ export interface Base {
 }
 
 export interface Player {
+  /** Stable account id. It also identifies this player in network commands. */
+  id: string;
+  username: string;
+  appearance: Appearance;
+  connected: boolean;
   pos: Vec;
   hp: number;
   maxHp: number;
@@ -139,15 +146,40 @@ export interface Player {
   facing: Vec;
   searchProgress: number;
   searchTargetId: number | null;
+  /** Context-sensitive action hint, computed independently for each player. */
+  prompt: string | null;
 }
 
+/** Choices shared by everyone in one run. */
 export interface Setup {
   mode: ModeId;
-  speciesId: string;
   locationId: LocationId;
   threatId: string;
   seed: number;
+}
+
+/** Account-owned character data copied into a run when it starts. */
+export interface PlayerSetup {
+  id: string;
+  username: string;
+  speciesId: string;
   appearance: Appearance;
+}
+
+export type PlayerAction =
+  | 'attack'
+  | 'interact'
+  | 'reinforce'
+  | 'heal'
+  | 'job-forager'
+  | 'job-builder'
+  | 'job-guard';
+
+/** One server tick's input. Movement is already rotated into world axes. */
+export interface PlayerCommand {
+  move: Vec;
+  interactHeld: boolean;
+  actions: PlayerAction[];
 }
 
 export interface LogEntry {
@@ -157,6 +189,7 @@ export interface LogEntry {
 }
 
 export interface GameState {
+  id: string;
   setup: Setup;
   phase: Phase;
   /** Seconds elapsed since the run started. */
@@ -174,7 +207,7 @@ export interface GameState {
   buildings: Building[];
   containers: Container[];
 
-  player: Player;
+  players: Player[];
   base: Base;
   store: Resources;
   survivors: Survivor[];
@@ -184,6 +217,10 @@ export interface GameState {
   gameOverReason: string | null;
   starving: boolean;
   nextId: number;
-  /** Context-sensitive action hint for the HUD, recomputed every frame. */
-  prompt: string | null;
+  /** Per-run accumulators and PRNG state; never shared between rooms. */
+  runtime: {
+    trickleCarry: number;
+    starveTick: number;
+    threatRngState: number;
+  };
 }
